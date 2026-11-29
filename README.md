@@ -24,10 +24,10 @@
 | Player statistics with break reminder | Implemented |
 | Weather lookup (external API) | Implemented |
 | AI insights in mock mode | Implemented |
-| AI block generator from a text prompt | Partially Implemented (needs a Groq key; still called through the legacy backend) |
+| AI block generator from a text prompt | Implemented through the gateway (requires a Groq key) |
 | AI agent with tool calling and `toolsUsed` | TODO: update when finished |
-| Voxel home world, maze and arena shooter minigames | Implemented (saves still use the legacy backend) |
-| React Router views and gateway-only frontend | TODO: update when finished |
+| Voxel home world, maze and arena shooter minigames | Implemented; home saves and gameplay tracking use the gateway |
+| Gateway-only frontend | Implemented with the existing React views; React Router remains future work |
 
 ### Phase II feedback response
 
@@ -41,9 +41,9 @@
 
 | Service | Port | Single responsibility | Data owned | Calls | Owner |
 |---|---|---|---|---|---|
-| React frontend | 5173 | Website and games | none | API Gateway only (target) | James |
+| React frontend | 5173 | Website and games | none | API Gateway only | James |
 | API Gateway | 3000 | Only public entry point: routes, key forwarding, `/api/health`, `/docs` | none | All services | Abdullah |
-| Player Data Service | 4001 | Accounts, play sessions, gameplay events, statistics | SQLite `players.db` (users, sessions, events) | none | Abdullah |
+| Player Data Service | 4001 | Accounts, worlds, play sessions, gameplay events, statistics | SQLite `players.db` (users, world_blocks, sessions, events) | none | Abdullah |
 | External API Service | 4003 | Weather lookup | none | Open-Meteo APIs | James |
 | AI Agent Service | 4004 | AI insights and block generation | none | Groq API; tools call the Player Data and External API services (TODO: confirm when tool calling is merged) | Cristian |
 | Legacy backend | 3001 | Old stats and world saving; being retired | `backend/SqlDatabase` (legacy) | none | all |
@@ -64,7 +64,8 @@ The Player Data Service owns all player data in SQLite (Node's built-in `node:sq
 |---|---|
 | `users` | `id`, `username` (unique), `password_hash` (scrypt, never plain text), `created_at` |
 | `sessions` | `id`, `user_id` (references users), `game`, `started_at`, `ended_at`, `duration_minutes` |
-| `events` | `id`, `session_id` (references sessions), `type` (position, block_placed, block_broken, entity_kill), `x`, `y`, `z`, `created_at` |
+| `events` | `id`, `session_id` (references sessions), `type` (position, block_placed, block_broken, entity_kill), `x`, `y`, `z`, `created_at`, optional `event_key` for safe retries |
+| `world_blocks` | `user_id`, `x`, `y`, `z` (composite key), `block_id` (0 preserves a removed terrain block) |
 
 A user has many sessions, and a session has many events (deleting a session deletes its events).
 
@@ -99,6 +100,7 @@ All public routes are on the gateway at `http://localhost:3000`. Interactive doc
 | GET, POST | `/api/players` | Player | List or create players |
 | GET | `/api/players/:id` | Player | One player |
 | GET | `/api/players/:id/stats` | Player | Playtime, averages, event counts, break reminder |
+| GET, POST | `/api/players/:id/blocks` | Player | Load or upsert world edits, up to 1000 per write |
 | GET, POST | `/api/sessions` | Player | List or start sessions |
 | GET, PATCH, DELETE | `/api/sessions/:id` | Player | Read, end or delete a session |
 | GET, POST | `/api/sessions/:id/events` | Player | List or add gameplay events |
@@ -162,6 +164,7 @@ TODO: replace the two start steps with a single `npm start` once the root script
 
 | File | Variables |
 |---|---|
+| `frontend/.env.example` | `VITE_GATEWAY_URL=http://localhost:3000` (replaces the legacy `VITE_API_BASE_URL`) |
 | `backend/api-gateway/.env.example` | `PORT=3000`, `SERVICE_API_KEY=tcss460-secret`, `PLAYER_URL=http://localhost:4001`, `EXTERNAL_API_URL=http://localhost:4003`, `AI_AGENT_URL=http://localhost:4004` |
 | `backend/player-data-service/.env.example` | `PORT=4001`, `SERVICE_API_KEY`, `BREAK_AFTER_MINUTES=60` |
 | `backend/external-api-service/.env.example` | `PORT=4003`, `SERVICE_API_KEY` |
@@ -200,7 +203,9 @@ Run with the services started: `npm run test:api` (Node's built-in test runner, 
 | 12 | `GET http://localhost:4003/weather` without `x-api-key` | 401 | 401 | pass |
 | 13 | `GET /docs` on the gateway, Player Data Service and External API Service | 200 | 200 | pass |
 
-The original game tests (maze, entities, saves) run with `npm test`. TODO: confirm they still pass after the legacy backend is removed.
+The game tests run with `npm test`. For the gateway gameplay and statistics flow alone, run `node --test tests/playerSave.test.cjs tests/gameplayRecorder.test.cjs tests/gatewayGameplay.test.cjs`. These tests start isolated services with a temporary SQLite database; they do not change your player data.
+
+The home world records sessions, changed positions once per second, and manual and AI block edits. Replacing an existing block through AI records a break and a placement; unchanged blocks do not add events. Unsent events and world chunks are backed up locally and retried; event IDs prevent replay from increasing counters twice. Playtime is rounded to minutes and includes completed sessions. Saved-block counts exclude untouched generated terrain. Existing data in the legacy port 3001 database is not automatically migrated into the Player Data Service.
 
 ## 8. Team
 
@@ -222,4 +227,4 @@ TODO (Sprint 3, same headings as the status reports): Team Status, Sprint Goal, 
 
 ### Challenges and future work
 
-TODO: add team challenges. Known work left today: move stats, world saving and the AI block generator from the legacy backend to the gateway, then remove the legacy backend; add React Router views; add AI tool calling.
+TODO: add team challenges. Known work left today: remove the unused legacy backend; add React Router views; add AI tool calling.

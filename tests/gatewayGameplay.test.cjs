@@ -1,0 +1,162 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const { createRequire } = require('node:module');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+async function start(file, env) {
+  const child = spawn(process.execPath, [path.join(root, file)], {
+    cwd: root, env: { ...process.env, ...env }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`Service did not start: ${output}`)); }, 10000);
+    child.stderr.on('data', chunk => { output += chunk; });
+    child.stdout.on('data', chunk => {
+      output += chunk;
+      if (output.includes('running at')) { clearTimeout(timer); resolve(); }
+    });
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('exit', code => { clearTimeout(timer); reject(new Error(`Service exited ${code}: ${output}`)); });
+  });
+  return child;
+}
+
+async function stop(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise(resolve => { child.once('exit', resolve); child.kill(); });
+}
+
+test('gateway records gameplay, persists worlds, and supplies the signed-in player stats view', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'blocktogether-gateway-'));
+  const playerPort = await freePort();
+  const gatewayPort = await freePort();
+  const base = `http://127.0.0.1:${gatewayPort}`;
+  const playerEnv = { PORT: String(playerPort), DB_FILE: path.join(directory, 'players.db'), SERVICE_API_KEY: 'integration-key' };
+  let player;
+  let gateway;
+  t.after(async () => {
+    await stop(gateway);
+    await stop(player);
+    assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  player = await start('backend/player-data-service/server.js', playerEnv);
+  gateway = await start('backend/api-gateway/server.js', {
+    PORT: String(gatewayPort), PLAYER_URL: `http://127.0.0.1:${playerPort}`, SERVICE_API_KEY: 'integration-key',
+  });
+  const call = async (route, method = 'GET', body, status = 200) => {
+    const response = await fetch(`${base}${route}`, { method,
+      headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  };
+  const account = await call('/api/register', 'POST', { username: 'gateway_builder', password: 'secret123' }, 201);
+  const other = await call('/api/register', 'POST', { username: 'other_builder', password: 'secret123' }, 201);
+  const userId = account.user.id;
+  const session = await call('/api/sessions', 'POST', { userId, game: 'home-world' }, 201);
+  assert.ok(session.id);
+  await call('/api/sessions', 'POST', { username: 'gateway_builder' }, 400);
+  const events = [
+    { eventId: 'placed', type: 'block_placed', x: 1, y: 2, z: 3 },
+    { eventId: 'broken', type: 'block_broken', x: 0, y: 0, z: 0 },
+    { eventId: 'position', type: 'position', x: 1.5, y: 3, z: -1.5 },
+  ];
+  const eventRoute = `/api/sessions/${session.id}/events`;
+  assert.equal((await call(eventRoute, 'POST', { events }, 201)).saved, 3);
+  assert.equal((await call(eventRoute, 'POST', { events }, 201)).saved, 0);
+  await call(eventRoute, 'POST', { events: [{ ...events[0], eventId: 'bad', timestamp: 'invalid' }] }, 400);
+  assert.equal((await call(eventRoute)).length, 3);
+  const blocks = [{ x: 1, y: 2, z: 3, blockId: 4 }, { x: 0, y: 0, z: 0, blockId: 0 }];
+  const blockRoute = `/api/players/${userId}/blocks`;
+  await call(blockRoute, 'POST', { blocks }, 201);
+  await call(blockRoute, 'POST', { blocks }, 201);
+  await call(blockRoute, 'POST', { blocks: [{ x: 1.2, y: 0, z: 0, blockId: 4 }] }, 400);
+  await call(blockRoute, 'POST', { blocks: [{ x: 1, y: 0, z: 0, blockId: 99 }] }, 400);
+  assert.equal((await call(blockRoute)).count, 2);
+  assert.equal((await call(`/api/players/${other.user.id}/blocks`)).count, 0);
+  const endedAt = new Date(Date.parse(session.startedAt) + 65 * 60000).toISOString();
+  await call(`/api/sessions/${session.id}`, 'PATCH', { endedAt });
+  const stats = await call(`/api/players/${userId}/stats`);
+  assert.equal(stats.totalSessions, 1);
+  assert.equal(stats.totalPlaytimeMinutes, 65);
+  assert.equal(stats.averageSessionMinutes, 65);
+  assert.equal(stats.blocksPlaced, 1);
+  assert.equal(stats.blocksBroken, 1);
+  assert.equal(stats.positionSamples, 1);
+  assert.equal(stats.blocksInWorld, 1);
+  assert.equal(stats.breakReminder, true);
+  assert.equal((await call(`/api/players/${other.user.id}/stats`)).blocksPlaced, 0);
+
+  const gameEvents = ['maze_win', 'mob_arena_wave_win', 'game_death', 'platform_runner_land']
+    .map(type => ({ type, eventId: type, x: 0, y: 1, z: 2 }));
+  const gameFields = ['mazeWins', 'mobArenaWavesWon', 'gameDeaths', 'platformRunnerLands'];
+  for (const field of gameFields) assert.equal(stats[field], 0);
+  assert.equal((await call(eventRoute, 'POST', { events: gameEvents }, 201)).saved, 4);
+  assert.equal((await call(eventRoute, 'POST', { events: gameEvents }, 201)).saved, 0);
+  await call(eventRoute, 'POST', { events: [{ ...gameEvents[0], type: 'unknown_win' }] }, 400);
+  const updated = await call(`/api/players/${userId}/stats`);
+  for (const field of gameFields) {
+    assert.equal(updated[field], 1);
+    assert.equal((await call(`/api/players/${other.user.id}/stats`))[field], 0);
+  }
+  Object.assign(stats, updated);
+
+  await stop(player);
+  player = await start('backend/player-data-service/server.js', playerEnv);
+  assert.equal((await call(blockRoute)).count, 2);
+  assert.deepEqual(await call(`/api/players/${userId}/stats`), stats);
+
+  // Exercise the same loader used by the React stats page, through the gateway.
+  const stored = new Map([['blocktogether:username', 'gateway_builder']]);
+  const originalFetch = global.fetch;
+  t.mock.method(global, 'fetch', async (url, options) => {
+    assert.ok(String(url).startsWith('http://localhost:3000/api/'));
+    assert.equal(options?.headers?.['x-api-key'], undefined);
+    return originalFetch(String(url).replace('http://localhost:3000', base), options);
+  });
+  const originalStorage = Object.getOwnPropertyDescriptor(global, 'sessionStorage');
+  Object.defineProperty(global, 'sessionStorage', { configurable: true,
+    value: { getItem: key => stored.get(key) || null, setItem: (key, value) => stored.set(key, value) } });
+  t.after(() => {
+    if (originalStorage) Object.defineProperty(global, 'sessionStorage', originalStorage);
+    else delete global.sessionStorage;
+  });
+  const { loadPlayerStats } = await import('../frontend/api/gateway.mjs');
+  assert.deepEqual(await loadPlayerStats(), stats);
+  assert.equal(stored.get('blocktogether:userId'), String(userId));
+
+  const requireFrontend = createRequire(path.join(root, 'frontend/package.json'));
+  const React = requireFrontend('react');
+  const { renderToStaticMarkup } = requireFrontend('react-dom/server');
+  const { transformSync } = requireFrontend('esbuild');
+  const componentPath = path.join(root, 'frontend/website/pages/stats/PlayerStatsView.jsx');
+  const compiled = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
+  const context = { exports: {}, module: {}, require: requireFrontend };
+  vm.runInNewContext(compiled, context);
+  const View = context.module.exports.default;
+  const html = renderToStaticMarkup(React.createElement(View, { stats, loading: false, error: '' }));
+  assert.match(html, /1h 5m/);
+  assert.match(html, /Movement samples/);
+  assert.match(html, /Blocks placed<\/dt><dd>1/);
+  assert.match(html, /Saved blocks in world<\/dt><dd>1/);
+  for (const label of ['Maze wins', 'Game deaths', 'Mob-arena waves won', 'Platform-runner landings']) {
+    assert.ok(html.includes(`${label}</dt><dd>1`));
+  }
+  assert.doesNotMatch(html, /undefined|NaN|port 3001/);
+});

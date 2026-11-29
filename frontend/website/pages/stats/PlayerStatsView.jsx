@@ -15,7 +15,7 @@ function Stat({ label, value }) {
   )
 }
 
-export default function PlayerStatsView({ stats, error, loading, onRefresh,onHomePage }) {
+export default function PlayerStatsView({ stats, error, loading, onRefresh, onHomePage }) {
   return (
     <>
       <header className="site-header">
@@ -44,7 +44,7 @@ export default function PlayerStatsView({ stats, error, loading, onRefresh,onHom
           {loading && <p className="stats-message" role="status">Loading your statistics…</p>}
           {error && (
             <div className="stats-error" role="alert">
-              <p>{error} Make sure the backend is running on port 3001.</p>
+              <p>{error}</p>
               <button type="button" onClick={onRefresh}>Try again</button>
             </div>
           )}
@@ -55,13 +55,20 @@ export default function PlayerStatsView({ stats, error, loading, onRefresh,onHom
               )}
               <dl className="player-stats-grid" aria-live="polite">
                 <Stat label="Total playtime" value={formatPlaytime(stats.totalPlaytimeMinutes)} />
-                <Stat label="Sessions" value={stats.totalSessions} />
+                <Stat label="Completed sessions" value={stats.totalSessions} />
                 <Stat label="Average session" value={formatPlaytime(stats.averageSessionMinutes)} />
-                <Stat label="Blocks in world" value={stats.blocksInWorld} />
+                <Stat label="Playtime in last 24 hours" value={formatPlaytime(stats.playtimeLast24hMinutes)} />
+                {Number.isFinite(stats.blocksInWorld) && <Stat label="Saved blocks in world" value={stats.blocksInWorld} />}
                 <Stat label="Blocks placed" value={stats.blocksPlaced} />
                 <Stat label="Blocks broken" value={stats.blocksBroken} />
                 <Stat label="Entities defeated" value={stats.entityKills} />
+                <Stat label="Movement samples" value={stats.positionSamples} />
+                <Stat label="Maze wins" value={stats.mazeWins} />
+                <Stat label="Game deaths" value={stats.gameDeaths} />
+                <Stat label="Mob-arena waves won" value={stats.mobArenaWavesWon} />
+                <Stat label="Platform-runner landings" value={stats.platformRunnerLands} />
               </dl>
+              <p className="stats-message">Playtime includes completed sessions. Block totals include AI edits.</p>
             </>
           )}
         </section>

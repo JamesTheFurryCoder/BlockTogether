@@ -87,6 +87,8 @@ app.get("/api/players", (req, res) => forward(res, "player", "/users"));
 app.post("/api/players", (req, res) => forward(res, "player", "/users", { method: "POST", body: req.body }));
 app.get("/api/players/:id", (req, res) => forward(res, "player", `/users/${enc(req.params.id)}`));
 app.get("/api/players/:id/stats", (req, res) => forward(res, "player", `/users/${enc(req.params.id)}/stats`));
+app.get("/api/players/:id/blocks", (req, res) => forward(res, "player", `/users/${enc(req.params.id)}/blocks`));
+app.post("/api/players/:id/blocks", (req, res) => forward(res, "player", `/users/${enc(req.params.id)}/blocks`, { method: "POST", body: req.body }));
 
 // ---------- sessions: full CRUD ----------
 app.get("/api/sessions", (req, res) => forward(res, "player", `/sessions${qs(req)}`));

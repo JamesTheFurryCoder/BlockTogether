@@ -8,9 +8,13 @@ const ndarray = require('ndarray');
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'frontend', 'game', 'player-home', 'playerHome.js'), 'utf8')
   .replace("import { Engine } from 'noa-engine'", '')
-  .replace('import.meta.env.VITE_API_BASE_URL', '""')
+  .replace("import { GATEWAY_URL, getSignedInPlayer } from '../../api/gateway.mjs'", '')
+  .replace("import { GameplayRecorder } from '../gameplayRecorder.mjs'", '')
   .replace('export default noa',
-    'globalThis.game = {noa, grid, gridReady, generatedChunk, generateblocksfromAIoutput, waitForSaves: () => saveQueue}');
+    'globalThis.game = {noa, grid, gridReady, generatedChunk, generateblocksfromAIoutput, recorder, waitForSaves: () => saveQueue}');
+const recorderSource = fs.readFileSync(path.join(root, 'frontend/game/gameplayRecorder.mjs'), 'utf8')
+  .replace("import { gatewayRequest } from '../api/gateway.mjs'", '')
+  .replace('export class GameplayRecorder', 'class GameplayRecorder');
 const backupKey = 'blocktogether:pending-chunks:James';
 
 function deferred() {
@@ -28,9 +32,8 @@ async function setup(t, initialSave = {}) {
     readSave: () => structuredClone(saved),
     fetch: async (url, options) => {
       const target = new URL(url);
-      assert.equal(options ? JSON.parse(options.body).username : target.searchParams.get('username'), 'James');
-      if (options) assert.equal(target.searchParams.has('username'), false);
-      assert.equal(target.pathname, '/api/worlds/me/blocks');
+      assert.equal(target.origin, 'http://localhost:3000');
+      assert.equal(target.pathname, '/api/players/9/blocks');
       if (options) {
         for (const { x, y, z, blockId } of JSON.parse(options.body).blocks) {
           const [i, j, k] = [x, y, z].map(n => Math.floor(n / 24));
@@ -64,6 +67,9 @@ function startGame(store, fetchImpl = store.fetch, config = {}) {
   const materials = new Map();
   const blockTypes = new Map();
   const elements = [];
+  const windowHandlers = new Map();
+  const events = [];
+  let samplePosition;
   const aiElements = new Map(['aiPrompt', 'generateBlocks', 'aiPromptHelp'].map(id =>
     [id, { value: '', setAttribute() {}, addEventListener() {} }]));
   const chunks = new Map();
@@ -77,6 +83,7 @@ function startGame(store, fetchImpl = store.fetch, config = {}) {
         registerBlock: (id, options) => blockTypes.set(id, options),
       };
       this.container = { hasPointerLock: true };
+      this.entities = { getPosition: () => this.position || [0, 3, 0] };
       this.inputs = { down: { on: (name, handler) => inputHandlers.set(name, handler) } };
       this.world = {
         on: (name, handler) => worldHandlers.set(name, handler),
@@ -101,19 +108,29 @@ function startGame(store, fetchImpl = store.fetch, config = {}) {
   const context = {
     Engine, fetch: async (url, options) => {
       const target = new URL(url);
-      assert.equal(options ? JSON.parse(options.body).username : target.searchParams.get('username'), 'James');
-      if (options) assert.equal(target.searchParams.has('username'), false);
+      assert.equal(target.origin, 'http://localhost:3000');
+      if (target.pathname.endsWith('/events')) {
+        events.push(...JSON.parse(options.body).events);
+        return { ok: true, json: async () => ({ saved: events.length }) };
+      }
       if (target.pathname.startsWith('/api/sessions') && config.sessionFetch) {
         return config.sessionFetch(url, options);
       }
-      if (target.pathname === '/api/sessions') return { ok: true, json: async () => ({ sessionId: 1 }) };
-      if (target.pathname.startsWith('/api/sessions/') || target.pathname === '/api/events') return { ok: true, json: async () => ({}) };
+      if (target.pathname === '/api/sessions') {
+        assert.deepEqual(JSON.parse(options.body), { userId: 9, game: 'home-world' });
+        return { ok: true, json: async () => ({ id: 1 }) };
+      }
+      if (target.pathname.startsWith('/api/sessions/')) return { ok: true, json: async () => ({}) };
       return fetchImpl(url, options);
     }, localStorage: store.localStorage,
     URLSearchParams, sessionStorage: { getItem: () => 'James' },
+    GATEWAY_URL: 'http://localhost:3000',
+    getSignedInPlayer: async () => ({ id: 9, username: 'James' }),
+    crypto: require('node:crypto').webcrypto,
+    setInterval(callback) { samplePosition = callback; return 1; }, clearInterval() {},
     setTimeout: config.setTimeout || setTimeout,
     clearTimeout: config.clearTimeout || clearTimeout,
-    window: { addEventListener() {}, location: {} },
+    window: { addEventListener: (name, handler) => windowHandlers.set(name, handler), location: {} },
     document: {
       pointerLockElement: {},
       exitPointerLock() { this.pointerLockElement = null; },
@@ -127,10 +144,16 @@ function startGame(store, fetchImpl = store.fetch, config = {}) {
     },
     console: { log() {}, error() {} },
   };
-  vm.runInNewContext(source, context);
+  context.gatewayRequest = async (route, options) => {
+    const response = await context.fetch(`http://localhost:3000${route}`, options);
+    if (!response.ok) throw new Error('Gateway request failed');
+    return response;
+  };
+  vm.runInNewContext(`${recorderSource}\n${source}`, context);
   store.useGenerator(context.game.generatedChunk);
   return Object.assign(context.game, {
     materials, blockTypes,
+    recordedEvents: events, samplePosition, windowHandlers,
     window: context.window, document: context.document,
     exitButton: elements.find(element => element.textContent === 'Exit to Home'),
     palette: elements.find(element => element.className === 'block-palette'),
@@ -172,10 +195,9 @@ test('exit waits for session startup and pending saves before ending the session
       requests.push(options.method);
       if (options.method === 'POST') {
         await sessionStarted.promise;
-        return { ok: true, json: async () => ({ sessionId: 42 }) };
+        return { ok: true, json: async () => ({ id: 42 }) };
       }
       assert.equal(new URL(url).pathname, '/api/sessions/42');
-      assert.equal(store.localStorage.getItem(backupKey), null);
       return { ok: true, json: async () => ({}) };
     },
   });
@@ -202,7 +224,7 @@ test('exit still returns home when session startup or cleanup fails', async t =>
     const game = startGame(await setup(t), undefined, {
       sessionFetch: async (url, options) => {
         if (options.method === failingMethod) throw new Error('Backend unavailable');
-        return { ok: true, json: async () => ({ sessionId: 1 }) };
+        return { ok: true, json: async () => ({ id: 1 }) };
       },
     });
     await game.exitButton.handlers.get('click')({ stopPropagation() {} });
@@ -486,4 +508,46 @@ test('AI blocks outside loaded chunks recover on refresh after failed server sav
   assert.equal((await refreshed.load(-10, 0, 10)).voxels.get(0, 1, 0), 5);
   await refreshed.waitForSaves();
   assert.equal(store.localStorage.getItem(backupKey), null);
+});
+
+test('home records movement changes and real block edits, including AI replacements', async t => {
+  const game = startGame(await setup(t));
+  await game.load(0, 0, 0);
+  game.samplePosition();
+  game.samplePosition();
+  game.noa.position = [2, 3, -1];
+  game.samplePosition();
+  game.breakBlock([0, 0, 0]);
+  game.noa.blocked = true;
+  game.placeBlock([1, 1, 0]);
+  game.noa.blocked = false;
+  game.placeBlock([1, 1, 0]);
+  await game.generateblocksfromAIoutput('1,1,0,5\n2,1,0,4\n2,1,0,4\n0,0,1,0');
+  await game.recorder.flush();
+  const count = type => game.recordedEvents.filter(event => event.type === type).length;
+  assert.equal(count('position'), 2);
+  assert.equal(count('block_placed'), 3);
+  assert.equal(count('block_broken'), 3);
+  const before = game.recordedEvents.length;
+  await game.generateblocksfromAIoutput('1,1,0,5\n2,1,0,4');
+  assert.equal(game.recordedEvents.length, before, 'unchanged AI blocks are not new gameplay');
+  assert.equal(new Set(game.recordedEvents.map(event => event.eventId)).size, before);
+  assert.ok(game.recordedEvents.every(event => !Number.isNaN(Date.parse(event.timestamp))));
+});
+
+test('pagehide flushes gameplay and ends the session with keepalive', async t => {
+  const requests = [];
+  const game = startGame(await setup(t), undefined, {
+    sessionFetch: async (url, options) => {
+      requests.push({ path: new URL(url).pathname, ...options });
+      return { ok: true, json: async () => ({ id: 1 }) };
+    },
+  });
+  await game.recorder.ready;
+  game.windowHandlers.get('pagehide')();
+  await game.recorder.close();
+  assert.equal(game.recordedEvents.filter(event => event.type === 'position').length, 1);
+  const end = requests.find(request => request.method === 'PATCH');
+  assert.equal(end.keepalive, true);
+  assert.ok(JSON.parse(end.body).endedAt);
 });

@@ -1,5 +1,31 @@
 import { Engine } from 'noa-engine'
 import { Entity } from './entity.js'
+import { createGameplayApi } from './gameplayApi.mjs'
+
+// API Gateway helpers: sessions, movement, successful landings, deaths, and duration.
+function startGameplayRecording() {
+  return createGameplayApi('platform-runner', () => noa.entities.getPosition(noa.playerEntity))
+}
+
+function recordPlatformLanding(position) {
+  gameplay.record('platform_runner_land', position)
+}
+
+function recordGameDeath(position) {
+  gameplay.record('game_death', position)
+}
+
+function endGameSession() {
+  return gameplay.finish()
+}
+
+async function exitToHome() {
+  if (exitButton.disabled) return
+  exitButton.disabled = true
+  if (document.pointerLockElement) document.exitPointerLock()
+  await endGameSession()
+  window.location.href = '/'
+}
 
 const BLOCKS = { start: 1, platform: 2, lava: 3, medium: 4, long: 5, fork: 6 }
 const PARKOUR = {
@@ -132,6 +158,7 @@ const noa = new Engine({
   chunkAddDistance: [2, 1],
   chunkRemoveDistance: [3, 2],
 })
+const gameplay = startGameplayRecording()
 
 // Register every material and block before requesting any world data.
 for (const [name, color] of Object.entries({
@@ -269,6 +296,7 @@ Object.assign(guide.style, {
 document.body.appendChild(guide)
 
 let bestPlatform = 0
+let wasGrounded = true // Spawning or respawning on the start pad is not a landing.
 let falls = 0
 let catches = 0
 let chaseDelay = PARKOUR.chaseDelay
@@ -276,6 +304,8 @@ let chaseStarted = false
 let lastReset = 'Choose a direction at teal forks. Each route leads away into its own journey.'
 
 function resetRun(reason) {
+  recordGameDeath(noa.entities.getPosition(noa.playerEntity))
+  wasGrounded = true
   noa.entities.setPosition(noa.playerEntity, platformSpawn(getPlatform(0)))
   playerBody.velocity.fill(0)
   playerBody.applyImpulse([0, 0, 0])
@@ -316,19 +346,22 @@ noa.on('tick', dt => {
     return
   }
 
-  updatePlayerMovement(dt)
-
   // Count progress only after actually landing, never while flying over it.
   const platform = getPlatforms(getPlatformIndex(position[2])).find(pad =>
     Math.abs(position[1] - (pad.y + 1)) < 0.1
     && position[0] >= pad.x && position[0] < pad.x + pad.width
     && position[2] >= pad.z && position[2] < pad.z + pad.length)
-  if (platform && body.atRestY() < 0) {
+  const grounded = body.atRestY() < 0
+  if (platform && grounded) {
+    if (!wasGrounded && platform.index > 0) recordPlatformLanding(position)
     if (platform.index > bestPlatform) {
       bestPlatform = platform.index
       updateGuide()
     }
   }
+  wasGrounded = grounded
+  // Check landings before a held jump applies the next impulse.
+  updatePlayerMovement(dt)
 
   // Releasing the mouse or switching apps gives the player time to pause.
   if (!noa.container.hasPointerLock || !noa.container.isFocused) return
@@ -380,8 +413,7 @@ exitButton.addEventListener('mousedown', event => {
 
 exitButton.addEventListener('click', event => {
   event.stopPropagation()
-  if (document.pointerLockElement) document.exitPointerLock()
-  window.location.href = '/'
+  void exitToHome()
 })
 
 export default noa

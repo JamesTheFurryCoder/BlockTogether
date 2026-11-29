@@ -1,13 +1,15 @@
 import { Engine } from 'noa-engine'
+import { GATEWAY_URL, getSignedInPlayer } from '../../api/gateway.mjs'
+import { GameplayRecorder } from '../gameplayRecorder.mjs'
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001'
-).replace(/\/$/, '');
+const API_BASE_URL = GATEWAY_URL;
 
 // Capture the identity once so pending saves cannot switch users mid-session.
 const username = sessionStorage.getItem('blocktogether:username');
 if (!username) throw new Error('Please sign in before entering your home.');
-let sessionId = null;
+const playerReady = getSignedInPlayer();
+const recorder = new GameplayRecorder({ playerReady, username });
+let exiting = false;
 
 async function checkGameplayResponse(response, message) {
   if (response.ok) return;
@@ -16,56 +18,13 @@ async function checkGameplayResponse(response, message) {
 }
 
 async function recordBlockEvent(type, x, y, z) {
-  await sessionReady;
-  if (sessionId === null) return;
-
-  const response = await fetch(`${API_BASE_URL}/api/events`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username,
-      sessionId,
-      events: [{ type, x, y, z }],
-    }),
-  });
-
-  await checkGameplayResponse(response, `Could not record ${type}`);
-}
-
-async function startSession() {
-  const response = await fetch(`${API_BASE_URL}/api/sessions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username }),
-  });
-  await checkGameplayResponse(response, 'Could not start session');
-
-  const session = await response.json();
-  sessionId = session.sessionId;
+  recorder.record(type, x, y, z);
+  await recorder.flush();
 }
 
 async function endSession() {
-  if (sessionId === null) return;
-
-  const response = await fetch(
-    `${API_BASE_URL}/api/sessions/${sessionId}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username }),
-      keepalive: true,
-    }
-  );
-  await checkGameplayResponse(response, 'Could not end session');
-
-  sessionId = null;
-  return response.json();
+  return recorder.close();
 }
-
-const sessionReady = startSession();
-sessionReady.catch(error => {
-  console.error('Could not start session:', error);
-});
 
 // Keys are chunk coordinates (for example, "0,-1,2"); values are plain block arrays.
 const grid = new Map();
@@ -93,7 +52,8 @@ function chunkKey(i, j, k) {
 
 async function loadGrid() {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/worlds/me/blocks?${new URLSearchParams({ username })}`);
+    const player = await playerReady;
+    const response = await fetch(`${API_BASE_URL}/api/players/${player.id}/blocks`);
     await checkGameplayResponse(response, 'Could not load saved blocks');
     const { blocks } = await response.json();
     for (const block of blocks) {
@@ -156,10 +116,11 @@ function queueChunkSave(indexes, blocks) {
     }
     for (let offset = 0; offset < edits.length; offset += 1000) {
       const batch = edits.slice(offset, offset + 1000);
-      const response = await fetch(`${API_BASE_URL}/api/worlds/me/blocks`, {
+      const player = await playerReady;
+      const response = await fetch(`${API_BASE_URL}/api/players/${player.id}/blocks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, blocks: batch }),
+        body: JSON.stringify({ blocks: batch }),
       });
       await checkGameplayResponse(response, 'Could not save world blocks');
       for (const block of batch) persistedBlocks.set(`${block.x},${block.y},${block.z}`, block);
@@ -296,6 +257,21 @@ function keyboardEvent(event) {
 document.addEventListener('keydown', keyboardEvent)
 updatePalette()
 
+// Sample movement once per second rather than sending a request every frame.
+let lastPosition = null;
+function recordPosition() {
+  if (exiting) return;
+  const position = Array.from(noa.entities.getPosition(noa.playerEntity));
+  if (!position.every(Number.isFinite)) return;
+  if (lastPosition && position.every((value, axis) => Math.abs(value - lastPosition[axis]) < 0.01)) return;
+  lastPosition = position;
+  recorder.record('position', ...position);
+}
+const recordingTimer = setInterval(() => {
+  recordPosition();
+  recorder.flush().catch(error => console.error('Could not record gameplay:', error));
+}, 1000);
+
 noa.world.on('worldDataNeeded', async (requestID, data, chunkX, chunkY, chunkZ) => {
   await gridReady;
   const [sizeX, sizeY, sizeZ] = data.shape
@@ -327,7 +303,7 @@ noa.world.on('worldDataNeeded', async (requestID, data, chunkX, chunkY, chunkZ) 
 
 // Only edit while the mouse is captured, so clicking to enter the game is safe.
 noa.inputs.down.on('fire', () => {
-  if (!noa.container.hasPointerLock || !noa.targetedBlock) return
+  if (exiting || !noa.container.hasPointerLock || !noa.targetedBlock) return
   const [x, y, z] = noa.targetedBlock.position
   const chunk = noa.world._getChunkByCoords(x, y, z)
   if (!chunk) return // chunk isn't loaded
@@ -352,7 +328,7 @@ noa.inputs.down.on('fire', () => {
 })
 
 noa.inputs.down.on('alt-fire', () => {
-  if (!noa.container.hasPointerLock || !noa.targetedBlock) return
+  if (exiting || !noa.container.hasPointerLock || !noa.targetedBlock) return
 
   const [x, y, z] = noa.targetedBlock.adjacent
   const chunk = noa.world._getChunkByCoords(x, y, z)
@@ -378,13 +354,21 @@ noa.inputs.down.on('alt-fire', () => {
 
 
 window.addEventListener('pagehide', () => {
+  recordPosition();
+  exiting = true;
+  clearInterval(recordingTimer);
+  storePendingSaves();
   endSession().catch(error => {
     console.error('Could not end session:', error);
   });
 });
+window.addEventListener('pageshow', event => {
+  // Back/forward cache restores a closed recorder along with the old engine.
+  if (event.persisted) window.location.reload();
+});
 
 function sendAIPrompt(prompt) {
-  return fetch(`${API_BASE_URL}/aipromptblocksgenerator`, {
+  return fetch(`${API_BASE_URL}/api/ai/blocks`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -418,7 +402,9 @@ async function generateblocksfromAIoutput(output) {
   if (!edits.size) throw new Error('AI returned no block data.');
 
   await gridReady;
+  if (exiting) throw new Error('The home session is ending.');
   const changedChunks = new Map();
+  const blockEvents = [];
   for (const { x, y, z, blockId } of edits.values()) {
     const [i, j, k] = [x, y, z].map(value => Math.floor(value / CHUNK_SIZE));
     const key = chunkKey(i, j, k);
@@ -432,11 +418,16 @@ async function generateblocksfromAIoutput(output) {
     }
     const index = (x - i * CHUNK_SIZE) * CHUNK_SIZE ** 2
       + (y - j * CHUNK_SIZE) * CHUNK_SIZE + z - k * CHUNK_SIZE;
+    const previousId = changedChunks.get(key)[index];
+    if (previousId === blockId) continue;
+    if (previousId !== 0) blockEvents.push({ type: 'block_broken', x, y, z });
+    if (blockId !== 0) blockEvents.push({ type: 'block_placed', x, y, z });
     changedChunks.get(key)[index] = blockId;
     // NOA silently ignores unloaded chunks. Save their arrays without calling setBlock.
     if (loadedChunk) noa.setBlock(blockId, [x, y, z]);
   }
 
+  recorder.recordBatch(blockEvents);
   for (const [key, blocks] of changedChunks) {
     grid.set(key, blocks);
     pendingSaves.set(key, blocks);
@@ -446,7 +437,7 @@ async function generateblocksfromAIoutput(output) {
   for (const [key, blocks] of changedChunks) {
     queueChunkSave(key.split(',').map(Number), blocks);
   }
-  await saveQueue;
+  await Promise.all([saveQueue, recorder.flush()]);
   if ([...changedChunks.keys()].some(key => pendingSaves.has(key))) {
     throw new Error('Could not save all generated blocks to the server. Pending saves will retry on refresh.');
   }
@@ -460,7 +451,7 @@ aiPromptStatus.setAttribute('role', 'status');
 
 generateBlocksButton.addEventListener('click', async () => {
   const prompt = aiPromptInput.value.trim();
-  if (!prompt || generateBlocksButton.disabled) return;
+  if (exiting || !prompt || generateBlocksButton.disabled) return;
 
   generateBlocksButton.disabled = true;
   generateBlocksButton.textContent = 'Generating...';
@@ -477,7 +468,7 @@ generateBlocksButton.addEventListener('click', async () => {
     console.error('Error generating blocks:', error);
     aiPromptStatus.textContent = error.message;
   } finally {
-    generateBlocksButton.disabled = false;
+    generateBlocksButton.disabled = exiting;
     generateBlocksButton.textContent = 'Generate Blocks';
   }
 });
@@ -512,6 +503,10 @@ exitButton.addEventListener('click', async event => {
   if (exitButton.disabled) return;
   exitButton.disabled = true;
   exitButton.textContent = 'Ending session…';
+  recordPosition();
+  exiting = true;
+  clearInterval(recordingTimer);
+  generateBlocksButton.disabled = true;
 
   let exitTimeout;
   try {
@@ -519,11 +514,7 @@ exitButton.addEventListener('click', async event => {
     // Give saves and session cleanup time to finish without trapping the player
     // when the backend is unavailable. Pending chunks already have local backups.
     await Promise.race([
-      (async () => {
-        await saveQueue;
-        await sessionReady;
-        await endSession();
-      })(),
+      Promise.all([saveQueue, endSession()]),
       new Promise((_, reject) => {
         exitTimeout = setTimeout(() => reject(new Error('Exit cleanup timed out.')), 5000);
       }),

@@ -1,12 +1,11 @@
 import React, { useState } from 'react'
 import './login.css'
-
-const API_BASE_URL = (import.meta.env.VITE_GATEWAY_URL || 'http://localhost:3000').replace(/\/$/, '')
+import { GATEWAY_URL } from '../../../api/gateway.mjs'
 
 async function submitCredentials(endpoint, username, password) {
   let response
   try {
-    response = await fetch(`${API_BASE_URL}/api/${endpoint}`, {
+    response = await fetch(`${GATEWAY_URL}/api/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: username.trim(), password }),
@@ -23,6 +22,7 @@ async function submitCredentials(endpoint, username, password) {
 async function rightLogin(username, password, landingPageCallback) {
   const result = await submitCredentials('login', username, password)
   sessionStorage.setItem('blocktogether:username', result.user.username)
+  sessionStorage.setItem('blocktogether:userId', String(result.user.id))
   sessionStorage.setItem('blocktogether:demoLoggedIn', 'true')
   landingPageCallback()
 }

@@ -94,6 +94,29 @@ app.get("/users/:id/stats", (req, res) => {
 });
 
 // ---------- sessions: full CRUD ----------
+// World snapshots are independent of events: retries must not inflate statistics.
+app.get("/users/:id/blocks", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return bad(res, "User id must be a positive integer.");
+  if (!db.getUser(id)) return res.status(404).json({ error: `User '${id}' was not found.` });
+  const blocks = db.getWorldBlocks(id);
+  res.json({ count: blocks.length, blocks });
+});
+
+app.post("/users/:id/blocks", (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return bad(res, "User id must be a positive integer.");
+  if (!db.getUser(id)) return res.status(404).json({ error: `User '${id}' was not found.` });
+  const blocks = req.body?.blocks;
+  if (!Array.isArray(blocks) || blocks.length < 1 || blocks.length > 1000) return bad(res, "blocks must contain 1 to 1000 items.");
+  for (const b of blocks) {
+    if (!b || ![b.x, b.y, b.z, b.blockId].every(Number.isSafeInteger) || b.blockId < 0 || b.blockId > 23) {
+      return bad(res, "Each block needs integer x, y, z and blockId (0 to 23).");
+    }
+  }
+  res.status(201).json({ saved: db.saveWorldBlocks(id, blocks) });
+});
+
 app.get("/sessions", (req, res) => {
   const { userId, limit = "50", offset = "0" } = req.query;
   const filter = {};
@@ -163,6 +186,12 @@ app.post("/sessions/:id/events", (req, res) => {
   for (const e of events) {
     if (!e || !db.EVENT_TYPES.includes(e.type) || !isNum(e.x) || !isNum(e.y) || !isNum(e.z)) {
       return bad(res, `Each event needs type (${db.EVENT_TYPES.join(", ")}) and numeric x, y, z.`);
+    }
+    if (e.eventId !== undefined && (typeof e.eventId !== "string" || !e.eventId || e.eventId.length > 100)) {
+      return bad(res, "eventId must be a non-empty string (max 100 characters).");
+    }
+    if (e.timestamp !== undefined && (typeof e.timestamp !== "string" || Number.isNaN(Date.parse(e.timestamp)))) {
+      return bad(res, "timestamp must be a valid date-time string.");
     }
   }
   res.status(201).json({ saved: db.addEvents(id, events) });

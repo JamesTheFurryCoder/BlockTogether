@@ -5,26 +5,7 @@ import LandingPageView from './pages/home/LandingPageView'
 import PlayerStatsView from './pages/stats/PlayerStatsView'
 import MinigamesPage from './pages/minigames/MinigamesPage'
 import Login from './pages/login/Login'
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001').replace(/\/$/, '')
-const STATS_ENDPOINT = `${API_BASE_URL}/api/users/me/stats`
-const STAT_FIELDS = [
-  'totalSessions',
-  'totalPlaytimeMinutes',
-  'averageSessionMinutes',
-  'blocksInWorld',
-  'blocksPlaced',
-  'blocksBroken',
-  'entityKills',
-]
-
-function isStatsResponse(value) {
-  return value !== null
-    && typeof value === 'object'
-    && STAT_FIELDS.every(field => Number.isFinite(value[field]) && value[field] >= 0)
-    && typeof value.breakReminder === 'boolean'
-    && (value.breakReminderMessage === null || typeof value.breakReminderMessage === 'string')
-}
+import { loadPlayerStats } from '../api/gateway.mjs'
 
 function showPlayerStats() {
   reactRoot.render(<PlayerStats />)
@@ -56,28 +37,14 @@ function PlayerStats() {
 
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
 
     async function loadStats() {
       setLoading(true)
       setError('')
 
       try {
-        const username = sessionStorage.getItem('blocktogether:username')
-        if (!username) throw new Error('Please sign in to view your statistics.')
-        const response = await fetch(`${STATS_ENDPOINT}?${new URLSearchParams({ username })}`, {
-          headers: { Accept: 'application/json' },
-          cache: 'no-store',
-        })
-        if (!response.ok) {
-          const result = await response.json()
-          if (result.error) throw new Error(result.error)
-          throw new Error(`The stats service returned HTTP ${response.status}.`)
-        }
-
-        const result = await response.json()
-        if (!isStatsResponse(result)) {
-          throw new Error('The stats service returned an unexpected response.')
-        }
+        const result = await loadPlayerStats({ signal: controller.signal })
         if (active) setStats(result)
       } catch (loadError) {
         if (active) {
@@ -91,6 +58,7 @@ function PlayerStats() {
     loadStats()
     return () => {
       active = false
+      controller.abort()
     }
   }, [attempt])
 

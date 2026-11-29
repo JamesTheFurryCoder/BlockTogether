@@ -5,7 +5,7 @@ Set `GROQ_API_KEY` in this service's `.env`, then run `npm start` from this dire
 This endpoint always uses Groq, independently of the `/insights` endpoint's
 `AI_MODE` setting.
 
-POST `http://localhost:4004/aipromptblocksgenerator` with `Content-Type: application/json`:
+The browser sends POST `http://localhost:3000/api/ai/blocks` with `Content-Type: application/json`. The gateway forwards it to this service:
 
 ```json
 { "prompt": "Generate a gray castle with four towers and blue roofs" }
@@ -30,15 +30,19 @@ model, not guarantees enforced by the backend.
 
 Ground level is y=0; the requested default structure base is y=1. Prompts may
 contain up to 5,000 characters. Output size is limited by the model's response
-budget of 8,192 tokens; there is no server-side expansion into larger designs.
+budget of 4,096 tokens. The prompt requests a miniature of at most 128 blocks.
+GPT-OSS models use low reasoning effort so more of the budget is available for
+coordinates. Empty or truncated generation is retried once from scratch with
+at most 64 blocks and 2,048 tokens; partial designs are never returned.
+These block counts are prompt instructions, not server-enforced output limits.
 Invalid requests return 400, a missing API key returns 503, and provider failures,
-empty responses, or truncated output return 502. Errors have JSON bodies with an
-`error` field. Provider requests time out after 60 seconds.
+or generation that remains empty or truncated after retry return 502.
+Provider rate limits return 503 with a message to wait before retrying. Errors
+have JSON bodies with an `error` field. Both attempts share a 60-second deadline.
 
-The player home sends requests to the main backend on port 3001, which forwards
-`POST /aipromptblocksgenerator` to this service. Run both backends. The main
-backend's optional `AI_AGENT_URL` overrides `http://localhost:4004`. Restart the
-main backend after updating its routes. To configure this service in PowerShell:
+The player home calls only the API Gateway on port 3000. The gateway's optional
+`AI_AGENT_URL` overrides `http://localhost:4004`. Restart the AI service after
+updating its code. To configure this service in PowerShell:
 
 ```powershell
 cd backend/ai-agent-service
@@ -47,10 +51,8 @@ Copy-Item .env.example .env
 npm.cmd start
 ```
 
-Placing or saving the returned blocks is separate integration work; the current
-player home logs the response in the browser console. For the existing world
-save API, map parsed IDs to `blockId`
-and send batches of at most 1,000 blocks.
+The player home validates and places returned coordinates, saves edits through
+the gateway in batches of at most 1,000 blocks, and records gameplay events.
 
 Tests use a mocked provider: `node --test tests/aiBlockGenerator.test.cjs` from the
 repository root. No API calls or credits are needed.
