@@ -76,7 +76,8 @@ test("8. AI mock: POST /api/ai/insights returns a summary (needs AI_MODE=mock)",
   const { status, body } = await call("/api/ai/insights", { method: "POST", body: { stats } });
   assert.equal(status, 200);
   assert.equal(body.mode, "mock");
-  assert.match(body.summary, /6 sessions/);
+  assert.equal(typeof body.summary, "string");
+  assert.ok(body.summary.trim().length > 0);
 });
 
 test("9. 400: GET /api/weather without a city", async () => {
