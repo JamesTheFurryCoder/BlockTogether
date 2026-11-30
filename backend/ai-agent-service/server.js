@@ -26,21 +26,10 @@ app.post("/insights", async (req, res) => {
   }
 
   const stats = req.body?.stats;
-  const fields = [
-    "totalSessions",
-    "totalPlaytimeMinutes",
-    "blocksPlaced",
-    "blocksBroken"
-  ];
 
-  if (
-    !stats ||
-    !fields.every(
-      field => Number.isSafeInteger(stats[field]) && stats[field] >= 0
-    )
-  ) {
+  if (!stats || typeof stats !== "object" || Array.isArray(stats)) {
     return res.status(400).json({
-      error: "stats must contain nonnegative integers for totalSessions, totalPlaytimeMinutes, blocksPlaced, and blocksBroken."
+      error: "stats must be an object."
     });
   }
 
@@ -74,16 +63,12 @@ app.post("/insights", async (req, res) => {
               {
                 role: "system",
                 content:
-                  "Summarize the supplied gameplay statistics in two " +
-                  "short sentences. Do not invent facts."
+                  "Summarize the supplied gameplay statistics in a " +
+                  "paragraph. try to make any insight about the player's possible future behaviours based on weather data being given."
               },
               {
                 role: "user",
-                content: JSON.stringify(
-                  Object.fromEntries(
-                    fields.map(field => [field, stats[field]])
-                  )
-                )
+                content: JSON.stringify(stats)
               }
             ],
             max_completion_tokens: 1024
@@ -122,11 +107,7 @@ app.post("/insights", async (req, res) => {
 
   return res.json({
     mode: "mock",
-    summary:
-      `You completed ${stats.totalSessions} sessions with ` +
-      `${stats.totalPlaytimeMinutes} minutes of total playtime. ` +
-      `You placed ${stats.blocksPlaced} blocks and broke ` +
-      `${stats.blocksBroken} blocks.`
+    summary: `Supplied gameplay statistics: ${JSON.stringify(stats)}`
   });
 });
 

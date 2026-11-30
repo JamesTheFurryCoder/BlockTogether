@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { createRequire } = require('node:module');
 const vm = require('node:vm');
@@ -49,15 +50,31 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
   const playerEnv = { PORT: String(playerPort), DB_FILE: path.join(directory, 'players.db'), SERVICE_API_KEY: 'integration-key' };
   let player;
   let gateway;
+  const weather = {
+    location: { name: 'Tacoma', country: 'United States' },
+    weatherCurrent: { temperature_2m: 12, is_day: 1 },
+    weatherHourly: { temperature_2m: [12, 13] },
+    weatherDaily: { temperature_2m_max: [15] },
+  };
+  const weatherRequests = [];
+  let weatherStatus = 200;
+  const external = http.createServer((req, res) => {
+    weatherRequests.push({ url: req.url, key: req.headers['x-api-key'] });
+    res.writeHead(weatherStatus, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(weatherStatus === 200 ? weather : { error: 'Weather unavailable.' }));
+  });
   t.after(async () => {
     await stop(gateway);
     await stop(player);
+    if (external.listening) await new Promise(resolve => external.close(resolve));
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
     fs.rmSync(directory, { recursive: true, force: true });
   });
+  await new Promise(resolve => external.listen(0, '127.0.0.1', resolve));
   player = await start('backend/player-data-service/server.js', playerEnv);
   gateway = await start('backend/api-gateway/server.js', {
     PORT: String(gatewayPort), PLAYER_URL: `http://127.0.0.1:${playerPort}`, SERVICE_API_KEY: 'integration-key',
+    EXTERNAL_API_URL: `http://127.0.0.1:${external.address().port}`,
   });
   const call = async (route, method = 'GET', body, status = 200) => {
     const response = await fetch(`${base}${route}`, { method,
@@ -124,10 +141,15 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
 
   // Exercise the same loader used by the React stats page, through the gateway.
   const stored = new Map([['blocktogether:username', 'gateway_builder']]);
+  const controller = new AbortController();
   const originalFetch = global.fetch;
   t.mock.method(global, 'fetch', async (url, options) => {
     assert.ok(String(url).startsWith('http://localhost:3000/api/'));
     assert.equal(options?.headers?.['x-api-key'], undefined);
+    if (String(url).includes('/stats') || String(url).includes('/weather')) {
+      assert.equal(options.signal, controller.signal);
+      assert.equal(options.cache, 'no-store');
+    }
     return originalFetch(String(url).replace('http://localhost:3000', base), options);
   });
   const originalStorage = Object.getOwnPropertyDescriptor(global, 'sessionStorage');
@@ -137,9 +159,19 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
     if (originalStorage) Object.defineProperty(global, 'sessionStorage', originalStorage);
     else delete global.sessionStorage;
   });
-  const { loadPlayerStats } = await import('../frontend/api/gateway.mjs');
-  assert.deepEqual(await loadPlayerStats(), stats);
+  const gatewayApi = await import('../frontend/api/gateway.mjs');
+  const { loadPlayerStats } = gatewayApi;
+  assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), { ...stats, weatherdata: weather });
+  assert.deepEqual(weatherRequests, [{ url: '/weather?city=Tacoma', key: 'integration-key' }]);
   assert.equal(stored.get('blocktogether:userId'), String(userId));
+  for (weatherStatus of [401, 502]) {
+    assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), { ...stats, weatherdata: null });
+  }
+  stored.set('blocktogether:userId', '999999');
+  await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.status === 404);
+  stored.set('blocktogether:userId', String(userId));
+  controller.abort();
+  await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.name === 'AbortError');
 
   const requireFrontend = createRequire(path.join(root, 'frontend/package.json'));
   const React = requireFrontend('react');
@@ -147,7 +179,8 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
   const { transformSync } = requireFrontend('esbuild');
   const componentPath = path.join(root, 'frontend/website/pages/stats/PlayerStatsView.jsx');
   const compiled = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
-  const context = { exports: {}, module: {}, require: requireFrontend };
+  const context = { exports: {}, module: {}, require: specifier =>
+    specifier === '../../../api/gateway.mjs' ? gatewayApi : requireFrontend(specifier) };
   vm.runInNewContext(compiled, context);
   const View = context.module.exports.default;
   const html = renderToStaticMarkup(React.createElement(View, { stats, loading: false, error: '' }));
@@ -159,4 +192,10 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
     assert.ok(html.includes(`${label}</dt><dd>1`));
   }
   assert.doesNotMatch(html, /undefined|NaN|port 3001/);
+  const withoutWeather = renderToStaticMarkup(React.createElement(View, {
+    stats: { ...stats, weatherdata: null }, loading: false, error: '',
+  }));
+  assert.match(withoutWeather, /Weather is currently unavailable/);
+  assert.match(withoutWeather, /Loading AI insight/);
+  assert.match(withoutWeather, /Blocks placed<\/dt><dd>1/);
 });

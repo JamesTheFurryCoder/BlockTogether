@@ -33,9 +33,17 @@ const STAT_FIELDS = ['totalSessions', 'totalPlaytimeMinutes', 'averageSessionMin
 
 export async function loadPlayerStats({ signal } = {}) {
   const player = await getSignedInPlayer()
-  const response = await gatewayRequest(`/api/players/${player.id}/stats`, {
-    signal, headers: { Accept: 'application/json' }, cache: 'no-store',
-  })
+  const options = { signal, headers: { Accept: 'application/json' }, cache: 'no-store' }
+  const [response, weather] = await Promise.all([
+    gatewayRequest(`/api/players/${player.id}/stats`, options),
+    gatewayRequest('/api/weather?city=Tacoma', options)
+      .then(response => response.json())
+      .catch(error => {
+        if (signal?.aborted) throw error
+        // Weather enriches the insight; gameplay statistics can load without it.
+        return null
+      }),
+  ])
   const stats = await response.json()
   if (!stats || stats.userId !== player.id
       || !STAT_FIELDS.every(field => Number.isFinite(stats[field]) && stats[field] >= 0)
@@ -43,5 +51,6 @@ export async function loadPlayerStats({ signal } = {}) {
       || !(stats.breakReminderMessage === null || typeof stats.breakReminderMessage === 'string')) {
     throw new Error('The stats service returned an unexpected response.')
   }
-  return stats
+
+  return { ...stats, weatherdata: weather }
 }

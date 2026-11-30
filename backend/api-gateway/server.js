@@ -69,7 +69,8 @@ app.get("/api/weather", (req, res) => {
   if (typeof req.query.city !== "string" || !req.query.city.trim()) {
     return res.status(400).json({ error: "The city query parameter is required." });
   }
-  forward(res, "external", `/weather${qs(req)}`);
+  // Geocoding and forecast each have a 10-second timeout in the weather service.
+  forward(res, "external", `/weather${qs(req)}`, { timeoutMs: 25_000 });
 });
 
 // ---------- AI agent service ----------

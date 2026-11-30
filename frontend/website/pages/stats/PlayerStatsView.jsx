@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { GATEWAY_URL } from '../../../api/gateway.mjs'
 
 function formatPlaytime(minutes) {
   const hours = Math.floor(minutes / 60)
@@ -12,6 +13,61 @@ function Stat({ label, value }) {
       <dt>{label}</dt>
       <dd>{value}</dd>
     </div>
+  )
+}
+
+async function getAIinsight(statistics, signal) {
+  const response = await fetch(`${GATEWAY_URL}/api/ai/insights`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stats: statistics }),
+    signal,
+  })
+
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Could not load insights')
+  if (typeof data.summary !== 'string' || !data.summary.trim()) {
+    throw new Error('The AI service returned an empty insight.')
+  }
+
+  return data.summary.trim()
+}
+
+function AIInsight({ stats }) {
+  const [insight, setInsight] = useState({ loading: true, summary: '', error: '' })
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    setInsight({ loading: true, summary: '', error: '' })
+
+    getAIinsight(stats, controller.signal)
+      .then(summary => {
+        if (active) setInsight({ loading: false, summary, error: '' })
+      })
+      .catch(error => {
+        if (active) {
+          setInsight({
+            loading: false,
+            summary: '',
+            error: error instanceof Error ? error.message : 'Could not load insights',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [stats])
+
+  return (
+    <section aria-labelledby="ai-insight-title">
+      <h2 id="ai-insight-title">AI insight</h2>
+      {insight.loading && <p className="stats-message" role="status">Loading AI insight...</p>}
+      {insight.error && <p className="stats-error" role="alert">{insight.error}</p>}
+      {insight.summary && <p className="stats-message">{insight.summary}</p>}
+    </section>
   )
 }
 
@@ -69,6 +125,12 @@ export default function PlayerStatsView({ stats, error, loading, onRefresh, onHo
                 <Stat label="Platform-runner landings" value={stats.platformRunnerLands} />
               </dl>
               <p className="stats-message">Playtime includes completed sessions. Block totals include AI edits.</p>
+              {stats.weatherdata === null && (
+                <p className="stats-message" role="status">
+                  Weather is currently unavailable. AI insights will use your gameplay statistics.
+                </p>
+              )}
+              <AIInsight stats={stats} />
             </>
           )}
         </section>
