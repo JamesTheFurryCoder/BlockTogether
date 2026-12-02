@@ -186,12 +186,14 @@ let selectedSlot = 0
 
 const gridReady = loadGrid();
 
+
+// lets increase the render distance here by a lot!
 const noa = new Engine({
   debug: false,
   chunkSize: CHUNK_SIZE,
   playerStart: [0, 3, 0],
-  chunkAddDistance: [1, 1],
-  chunkRemoveDistance: [2, 2],
+  chunkAddDistance: [10, 10],
+  chunkRemoveDistance: [12, 12],
 })
 
 for (const block of placeableBlocks) {

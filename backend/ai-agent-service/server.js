@@ -152,7 +152,7 @@ Allowed block IDs: 0 air block, 4 Red, 5 Orange, 6 Yellow, 7 Lime, 8 Green, 9 Cy
 10 Sky Blue, 11 Blue, 12 Purple, 13 Pink, 14 White, 15 Light Gray,
 16 Gray, 17 Black, 18 Brown, 19 Tan, 20 Navy, 21 Teal, 22 Magenta, 23 Glass.
 Use only these IDs and list each coordinate once. Leave empty spaces by omitting
-blocks. Unless requested otherwise, center the structure near x=0,z=0 with its
+blocks. Unless requested otherwise when the user specifies a location of radius a different number, center the structure within a radius of 100 blocks near x=0,z=0 with its
 base at y=1 (ground level is y=0). Make a recognizable miniature matching the
 user's request using at most ${blockLimit} blocks (${blockLimit} output lines).
 This limit overrides any larger dimensions or block counts requested by the user.

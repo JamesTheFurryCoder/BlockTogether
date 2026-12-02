@@ -5,31 +5,16 @@ import LandingPageView from './pages/home/LandingPageView'
 import PlayerStatsView from './pages/stats/PlayerStatsView'
 import MinigamesPage from './pages/minigames/MinigamesPage'
 import Login from './pages/login/Login'
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router'
 import { loadPlayerStats } from '../api/gateway.mjs'
 
-function showPlayerStats() {
-  reactRoot.render(<PlayerStats />)
-}
-
-function showLandingPage() {
-  reactRoot.render(<LandingPage />)
-}
-
-function showMinigamesPage() {
-  reactRoot.render(<MinigamesPage onHomePage={showLandingPage} />)
-}
-
-function showLoginPage() {
-  reactRoot.render(<Login showLandingPage={showLandingPage} />)
-}
-
-function LandingPage() {
+function LandingPage({ showPlayerStats, showMinigamesPage }) {
   return (
     <LandingPageView onViewStats={showPlayerStats} onViewMinigames={showMinigamesPage} />
   )
 }
 
-function PlayerStats() {
+function PlayerStats({ onHomePage }) {
   const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -64,7 +49,7 @@ function PlayerStats() {
 
   return (
     <PlayerStatsView
-      onHomePage={showLandingPage}
+      onHomePage={onHomePage}
       stats={stats}
       error={error}
       loading={loading}
@@ -73,14 +58,53 @@ function PlayerStats() {
   )
 }
 
+// Router hooks need to run in a component inside BrowserRouter.
+function AppRoutes() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const loggedIn = sessionStorage.getItem('blocktogether:demoLoggedIn') === 'true'
+    && sessionStorage.getItem('blocktogether:username')
+
+  function showPlayerStats(event) {
+    event?.preventDefault()
+    navigate('/stats')
+  }
+
+  function showLandingPage() {
+    navigate('/')
+  }
+
+  function showMinigamesPage(event) {
+    event?.preventDefault()
+    navigate('/minigames')
+  }
+
+  if (!loggedIn && location.pathname !== '/login') {
+    return <Navigate to="/login" replace />
+  }
+
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage showPlayerStats={showPlayerStats} showMinigamesPage={showMinigamesPage} />} />
+      <Route path="/stats" element={<PlayerStats onHomePage={showLandingPage} />} />
+      <Route path="/minigames" element={<MinigamesPage onHomePage={showLandingPage} />} />
+      <Route path="/login" element={<Login showLandingPage={showLandingPage} />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
+  )
+}
+
 const root = document.getElementById('stats-root')
 if (!root) throw new Error('Could not find the player statistics mount point.')
 
 const reactRoot = createRoot(root)
 
-if (sessionStorage.getItem('blocktogether:demoLoggedIn') === 'true'
-    && sessionStorage.getItem('blocktogether:username')) {
-  showLandingPage()
-} else {
-  showLoginPage()
-}
+reactRoot.render(<App />)

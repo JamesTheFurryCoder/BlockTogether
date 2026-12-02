@@ -215,6 +215,8 @@ The home world records sessions, changed positions once per second, and manual a
 |---|---|
 | Abdullah Temori | API Gateway, Player Data Service (database, seed, CRUD, login), OpenAPI and Swagger for the gateway and both data services, API tests, service catalog and README data and API sections |
 | James Parker Strand | TODO: website and minigames, weather (External API) service, React views |
+Made the whole website login page, the landing page, the minigames page. three different minigames like maze game,
+platform runner, and a shooter arena game. all three games record user data through the api gateway calls and go into the database. For the APIs, the weather service was designed, which allows you to enter a city, or default to tacoma.
 | Cristian Acevedo-Villasana | TODO: gameplay tracking, AI Agent Service |
 
 ### AI Assistance
