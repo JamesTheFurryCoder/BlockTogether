@@ -143,9 +143,22 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
   const stored = new Map([['blocktogether:username', 'gateway_builder']]);
   const controller = new AbortController();
   const originalFetch = global.fetch;
+  let insightResponse;
+  let insightStatus = 200;
+  let insightSignal;
   t.mock.method(global, 'fetch', async (url, options) => {
     assert.ok(String(url).startsWith('http://localhost:3000/api/'));
     assert.equal(options?.headers?.['x-api-key'], undefined);
+    if (String(url).endsWith('/api/ai/insights')) {
+      assert.equal(options.method, 'POST');
+      assert.equal(options.signal, insightSignal);
+      assert.deepEqual(JSON.parse(options.body), {
+        userId, city: 'Tacoma', state: 'Washington', country: 'US'
+      });
+      return new Response(JSON.stringify(insightResponse), {
+        status: insightStatus, headers: { 'Content-Type': 'application/json' }
+      });
+    }
     if (String(url).includes('/stats') || String(url).includes('/weather')) {
       assert.equal(options.signal, controller.signal);
       assert.equal(options.cache, 'no-store');
@@ -161,27 +174,74 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
   });
   const gatewayApi = await import('../frontend/api/gateway.mjs');
   const { loadPlayerStats } = gatewayApi;
-  assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), { ...stats, weatherdata: weather });
-  assert.deepEqual(weatherRequests, [{ url: '/weather?city=Tacoma', key: 'integration-key' }]);
+  assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), stats);
+  assert.deepEqual(weatherRequests, [], 'Dashboard loading must not retrieve weather');
   assert.equal(stored.get('blocktogether:userId'), String(userId));
   for (weatherStatus of [401, 502]) {
-    assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), { ...stats, weatherdata: null });
+    assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), stats);
   }
+  assert.deepEqual(weatherRequests, [], 'Weather failures must not affect dashboard loading');
   stored.set('blocktogether:userId', '999999');
   await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.status === 404);
   stored.set('blocktogether:userId', String(userId));
-  controller.abort();
-  await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.name === 'AbortError');
 
   const requireFrontend = createRequire(path.join(root, 'frontend/package.json'));
   const React = requireFrontend('react');
   const { renderToStaticMarkup } = requireFrontend('react-dom/server');
   const { transformSync } = requireFrontend('esbuild');
   const componentPath = path.join(root, 'frontend/website/pages/stats/PlayerStatsView.jsx');
-  const compiled = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
+  const compiled = transformSync(`${fs.readFileSync(componentPath, 'utf8')}\nexport { AIInsightTrace };`, { loader: 'jsx', format: 'cjs' }).code;
   const context = { exports: {}, module: {}, require: specifier =>
     specifier === '../../../api/gateway.mjs' ? gatewayApi : requireFrontend(specifier) };
   vm.runInNewContext(compiled, context);
+  const insightController = new AbortController();
+  insightSignal = insightController.signal;
+  const insightRequest = {
+    userId, city: 'Tacoma', state: 'Washington', country: 'US', signal: insightSignal
+  };
+  insightResponse = {
+    summary: ' Retrieved statistics summary ',
+    toolsUsed: ['get_player_stats', 'get_weather'],
+    steps: [
+      { type: 'reason', text: 'Looking up the player and weather.' },
+      { type: 'act', tool: 'get_player_stats', args: { userId } },
+      { type: 'observe', tool: 'get_player_stats', result: { mazeWins: 1 } },
+      { type: 'observe', tool: 'get_weather', result: { error: 'Weather unavailable.' } },
+    ],
+  };
+  const insight = await gatewayApi.loadPlayerInsights(insightRequest);
+  assert.deepEqual(JSON.parse(JSON.stringify(insight)), { ...insightResponse, summary: 'Retrieved statistics summary' });
+  const Trace = context.module.exports.AIInsightTrace;
+  const traceHtml = renderToStaticMarkup(React.createElement(Trace, insight));
+  for (const text of ['Tools used:', 'get_player_stats, get_weather', 'Agent steps (4)',
+    'Looking up the player and weather.', 'Tool request:', 'Arguments', 'userId', 'Tool result:',
+    'mazeWins', 'Tool error', 'Weather unavailable.']) {
+    assert.ok(traceHtml.includes(text), `Trace must display ${text}`);
+  }
+  assert.doesNotMatch(traceHtml, /\[object Object\]|undefined/);
+  for (const response of [
+    { summary: 'Mock summary', toolsUsed: ['get_player_stats'] },
+    { summary: 'Summary', toolsUsed: 'invalid', steps: null },
+    { summary: 'Summary', toolsUsed: [null, 1, ''], steps: [null, [], 'invalid'] },
+  ]) {
+    insightResponse = response;
+    const normalized = await gatewayApi.loadPlayerInsights(insightRequest);
+    const emptyTrace = renderToStaticMarkup(React.createElement(Trace, normalized));
+    assert.ok(emptyTrace.includes('No agent steps were returned.'));
+    assert.ok(emptyTrace.includes(response.summary === 'Mock summary' ? 'get_player_stats' : 'None'));
+  }
+  insightStatus = 503;
+  insightResponse = { error: 'AI provider is unavailable.' };
+  await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), error =>
+    error.status === 503 && error.message === insightResponse.error);
+  assert.deepEqual(await loadPlayerStats({ signal: controller.signal }), stats,
+    'The dashboard must still work when AI is unavailable');
+  insightStatus = 200;
+  insightResponse = { summary: ' ' };
+  await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), /empty insight/);
+  await assert.rejects(gatewayApi.loadPlayerInsights({ userId: -1 }), /valid player ID/);
+  controller.abort();
+  await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.name === 'AbortError');
   const View = context.module.exports.default;
   const html = renderToStaticMarkup(React.createElement(View, { stats, loading: false, error: '' }));
   assert.match(html, /1h 5m/);
@@ -192,10 +252,7 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
     assert.ok(html.includes(`${label}</dt><dd>1`));
   }
   assert.doesNotMatch(html, /undefined|NaN|port 3001/);
-  const withoutWeather = renderToStaticMarkup(React.createElement(View, {
-    stats: { ...stats, weatherdata: null }, loading: false, error: '',
-  }));
-  assert.match(withoutWeather, /Weather is currently unavailable/);
-  assert.match(withoutWeather, /Loading AI insight/);
-  assert.match(withoutWeather, /Blocks placed<\/dt><dd>1/);
+  assert.match(html, /Weather location: Tacoma, Washington/);
+  assert.match(html, /Loading AI insight/);
+  assert.doesNotMatch(html, /Weather is currently unavailable/);
 });

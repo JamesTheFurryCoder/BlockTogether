@@ -1,5 +1,7 @@
 import express from "express";
 import { pathToFileURL } from "node:url";
+import { runAgent } from "./agent.js";
+import { runTool } from "./handlers.js";
 
 export const app = express();
 const PORT = process.env.PORT || 4004;
@@ -25,12 +27,33 @@ app.post("/insights", async (req, res) => {
     });
   }
 
-  const stats = req.body?.stats;
+  if (Object.hasOwn(req.body ?? {}, "stats")) {
+    return res.status(400).json({ error: "Do not supply stats. Provide a userId or question so tools can retrieve them." });
+  }
+  const { userId, question, city, state, country } = req.body ?? {};
+  if (userId !== undefined && (!Number.isSafeInteger(userId) || userId <= 0)) {
+    return res.status(400).json({ error: "userId must be a positive integer." });
+  }
+  if (question !== undefined && (typeof question !== "string" || !question.trim() || question.length > 5000)) {
+    return res.status(400).json({ error: "question must be a nonempty string of at most 5000 characters." });
+  }
+  for (const [key, value] of Object.entries({ city, state, country })) {
+    if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+      return res.status(400).json({ error: `${key} must be a nonempty string.` });
+    }
+  }
+  if (userId === undefined && question === undefined) {
+    return res.status(400).json({ error: "Provide a userId or question." });
+  }
 
-  if (!stats || typeof stats !== "object" || Array.isArray(stats)) {
-    return res.status(400).json({
-      error: "stats must be an object."
-    });
+  // Supply lookup identifiers in the question; all statistics come from tools.
+  const prompt = [
+    question || "Summarize this player's gameplay statistics in a paragraph. Use weather, if a city is available, to suggest a suitable break activity.",
+    userId !== undefined ? `Retrieve statistics for player ID ${userId}.` : "",
+    city ? `Look up weather for city ${JSON.stringify(city)}, state ${JSON.stringify(state || "")}, country ${JSON.stringify(country || "")}.` : ""
+  ].filter(Boolean).join("\n");
+  if (prompt.length > 5000) {
+    return res.status(400).json({ error: "question and lookup details must be at most 5000 characters combined." });
   }
 
   const mode = process.env.AI_MODE || "mock";
@@ -49,65 +72,34 @@ app.post("/insights", async (req, res) => {
     }
 
     try {
-      const response = await fetch(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${process.env.GROQ_API_KEY}`
-          },
-          body: JSON.stringify({
-            model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-            messages: [
-              {
-                role: "system",
-                content:
-                  "Summarize the supplied gameplay statistics in a " +
-                  "paragraph. try to make any insight about the player's possible future behaviours based on weather data being given."
-              },
-              {
-                role: "user",
-                content: JSON.stringify(stats)
-              }
-            ],
-            max_completion_tokens: 1024
-          }),
-          signal: AbortSignal.timeout(30000)
-        }
-      );
-
-      if (!response.ok) {
-        console.error("Groq HTTP status:", response.status);
-        return res.status(502).json({
-          error: "AI provider could not complete the request."
-        });
-      }
-
-      const data = await response.json();
-      const summary = data.choices?.[0]?.message?.content;
-
-      if (typeof summary !== "string" || !summary.trim()) {
-        return res.status(502).json({
-          error: "AI provider returned an empty summary."
-        });
-      }
-
+      const result = await runAgent(prompt);
       return res.json({
         mode: "groq",
-        summary: summary.trim()
+        summary: result.answer,
+        toolsUsed: result.toolsUsed,
+        steps: result.steps
       });
     } catch (error) {
       console.error("Groq request failed:", error.name);
-      return res.status(502).json({
-        error: "AI provider is temporarily unavailable."
+      return res.status(error.status === 429 ? 503 : 502).json({
+        error: error.status === 429
+          ? "AI provider usage limit reached. Please try again later."
+          : "AI provider is temporarily unavailable."
       });
     }
   }
 
+  let mockStats;
+  if (userId !== undefined) {
+    mockStats = await runTool("get_player_stats", { userId });
+    if (mockStats?.error) return res.status(mockStats.status || 502).json(mockStats);
+  }
   return res.json({
     mode: "mock",
-    summary: `Supplied gameplay statistics: ${JSON.stringify(stats)}`
+    summary: mockStats
+      ? `Player ${userId} has ${mockStats.totalSessions} sessions. Retrieved gameplay statistics: ${JSON.stringify(mockStats)}`
+      : "Mock mode does not answer agent questions. Set AI_MODE=groq to use the agent.",
+    toolsUsed: userId !== undefined ? ["get_player_stats"] : []
   });
 });
 

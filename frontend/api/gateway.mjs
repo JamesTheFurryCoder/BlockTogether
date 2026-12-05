@@ -14,12 +14,12 @@ export async function gatewayRequest(path, options = {}) {
 
 // Older signed-in tabs have only a username. Resolve that identity once through
 // the gateway instead of assuming a seeded player's ID.
-export async function getSignedInPlayer(storage = sessionStorage) {
+export async function getSignedInPlayer(storage = sessionStorage, { signal } = {}) {
   const username = storage.getItem('blocktogether:username')
   if (!username) throw new Error('Please sign in to continue.')
   const id = Number(storage.getItem('blocktogether:userId'))
   if (Number.isSafeInteger(id) && id > 0) return { id, username }
-  const response = await gatewayRequest('/api/players', { cache: 'no-store' })
+  const response = await gatewayRequest('/api/players', { signal, cache: 'no-store' })
   const players = await response.json()
   const player = players.find(candidate => candidate.username === username)
   if (!player) throw new Error('Your account was not found. Please sign in again.')
@@ -31,19 +31,12 @@ const STAT_FIELDS = ['totalSessions', 'totalPlaytimeMinutes', 'averageSessionMin
   'playtimeLast24hMinutes', 'blocksPlaced', 'blocksBroken', 'entityKills', 'positionSamples',
   'mazeWins', 'mobArenaWavesWon', 'gameDeaths', 'platformRunnerLands']
 
+// Numeric dashboard data is loaded independently of the AI provider.
 export async function loadPlayerStats({ signal } = {}) {
-  const player = await getSignedInPlayer()
+  signal?.throwIfAborted()
+  const player = await getSignedInPlayer(undefined, { signal })
   const options = { signal, headers: { Accept: 'application/json' }, cache: 'no-store' }
-  const [response, weather] = await Promise.all([
-    gatewayRequest(`/api/players/${player.id}/stats`, options),
-    gatewayRequest('/api/weather?city=Tacoma', options)
-      .then(response => response.json())
-      .catch(error => {
-        if (signal?.aborted) throw error
-        // Weather enriches the insight; gameplay statistics can load without it.
-        return null
-      }),
-  ])
+  const response = await gatewayRequest(`/api/players/${player.id}/stats`, options)
   const stats = await response.json()
   if (!stats || stats.userId !== player.id
       || !STAT_FIELDS.every(field => Number.isFinite(stats[field]) && stats[field] >= 0)
@@ -52,5 +45,31 @@ export async function loadPlayerStats({ signal } = {}) {
     throw new Error('The stats service returned an unexpected response.')
   }
 
-  return { ...stats, weatherdata: weather }
+  return stats
+}
+
+// Only lookup identifiers are sent; the agent's tools retrieve stats and weather.
+export async function loadPlayerInsights({ userId, city, state, country, signal } = {}) {
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw new Error('A valid player ID is required to load insights.')
+  }
+  const response = await gatewayRequest('/api/ai/insights', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ userId, city, state, country }),
+    signal,
+  })
+  const data = await response.json()
+  if (typeof data?.summary !== 'string' || !data.summary.trim()) {
+    throw new Error('The AI service returned an empty insight.')
+  }
+  return {
+    summary: data.summary.trim(),
+    toolsUsed: Array.isArray(data.toolsUsed)
+      ? data.toolsUsed.filter(tool => typeof tool === 'string' && tool.trim())
+      : [],
+    steps: Array.isArray(data.steps)
+      ? data.steps.filter(step => step && typeof step === 'object' && !Array.isArray(step))
+      : [],
+  }
 }

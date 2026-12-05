@@ -74,7 +74,7 @@ app.get("/api/weather", (req, res) => {
 });
 
 // ---------- AI agent service ----------
-// POST /api/ai/insights {stats:{totalSessions,totalPlaytimeMinutes,blocksPlaced,blocksBroken}}
+// POST /api/ai/insights {userId, city?} or {question}; tools retrieve all stats.
 app.post("/api/ai/insights", (req, res) => forward(res, "ai", "/insights", { method: "POST", body: req.body, timeoutMs: 40_000 }));
 // POST /api/ai/blocks {prompt} -> plain text, one "x,y,z,id" block per line
 app.post("/api/ai/blocks", (req, res) => forward(res, "ai", "/aipromptblocksgenerator", { method: "POST", body: req.body, timeoutMs: 70_000, text: true }));

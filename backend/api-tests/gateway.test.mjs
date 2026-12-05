@@ -72,11 +72,12 @@ test("7. Full CRUD: start, end and delete a session", async () => {
 });
 
 test("8. AI mock: POST /api/ai/insights returns a summary (needs AI_MODE=mock)", async () => {
-  const stats = { totalSessions: 6, totalPlaytimeMinutes: 157, blocksPlaced: 8, blocksBroken: 6 };
-  const { status, body } = await call("/api/ai/insights", { method: "POST", body: { stats } });
+  const { body: stats } = await call("/api/players/1/stats");
+  const { status, body } = await call("/api/ai/insights", { method: "POST", body: { userId: 1 } });
   assert.equal(status, 200);
   assert.equal(body.mode, "mock");
-  assert.match(body.summary, /6 sessions/);
+  assert.ok(body.summary.includes(`${stats.totalSessions} sessions`));
+  assert.deepEqual(body.toolsUsed, ["get_player_stats"]);
 });
 
 test("9. 400: GET /api/weather without a city", async () => {

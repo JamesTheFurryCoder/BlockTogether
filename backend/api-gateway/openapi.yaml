@@ -392,23 +392,24 @@ paths:
     post:
       operationId: getAiInsights
       tags: [AI]
-      summary: Short AI summary of a player's statistics (mock or Groq mode)
+      summary: Explain gameplay statistics and weather with a tool-calling agent (mock or Groq mode)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [stats]
+              anyOf:
+                - required: [userId]
+                - required: [question]
               properties:
-                stats:
-                  type: object
-                  required: [totalSessions, totalPlaytimeMinutes, blocksPlaced, blocksBroken]
-                  properties:
-                    totalSessions: { type: integer, minimum: 0, example: 6 }
-                    totalPlaytimeMinutes: { type: integer, minimum: 0, example: 157 }
-                    blocksPlaced: { type: integer, minimum: 0, example: 8 }
-                    blocksBroken: { type: integer, minimum: 0, example: 6 }
+                userId: { type: integer, minimum: 1, description: Fetch this player's latest full statistics }
+                question: { type: string, minLength: 1, maxLength: 5000, description: Question and appended lookup details must fit within 5000 characters, example: Compare all players' gameplay stats }
+                city: { type: string, minLength: 1, example: Tacoma }
+                state: { type: string, minLength: 1, example: Washington }
+                country: { type: string, minLength: 1, example: US }
+              not:
+                required: [stats]
       responses:
         '200':
           description: Summary
@@ -419,6 +420,13 @@ paths:
                 properties:
                   mode: { type: string, enum: [mock, groq] }
                   summary: { type: string }
+                  toolsUsed:
+                    type: array
+                    items: { type: string }
+                  steps:
+                    type: array
+                    description: Groq agent trace, including tool arguments and results
+                    items: { type: object, additionalProperties: true }
         '400': { $ref: '#/components/responses/BadRequest' }
         '502': { $ref: '#/components/responses/BadGateway' }
         '503':

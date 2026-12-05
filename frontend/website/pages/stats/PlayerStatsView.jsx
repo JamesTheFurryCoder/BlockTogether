@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { GATEWAY_URL } from '../../../api/gateway.mjs'
+import { loadPlayerInsights } from '../../../api/gateway.mjs'
+
+// The stats page uses this named location for break suggestions.
+const INSIGHT_WEATHER_LOCATION = { city: 'Tacoma', state: 'Washington', country: 'US' }
 
 function formatPlaytime(minutes) {
   const hours = Math.floor(minutes / 60)
@@ -16,40 +19,66 @@ function Stat({ label, value }) {
   )
 }
 
-async function getAIinsight(statistics, signal) {
-  const response = await fetch(`${GATEWAY_URL}/api/ai/insights`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ stats: statistics }),
-    signal,
-  })
-
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || 'Could not load insights')
-  if (typeof data.summary !== 'string' || !data.summary.trim()) {
-    throw new Error('The AI service returned an empty insight.')
-  }
-
-  return data.summary.trim()
+function AIInsightTrace({ toolsUsed, steps }) {
+  return (
+    <div className="ai-insight-trace">
+      <p><strong>Tools used:</strong> {toolsUsed.length ? toolsUsed.join(', ') : 'None'}</p>
+      {steps.length > 0 ? (
+        <details>
+          <summary>Agent steps ({steps.length})</summary>
+          <ol className="ai-insight-steps">
+            {steps.map((step, index) => {
+              const tool = typeof step.tool === 'string' ? step.tool : 'Unknown tool'
+              return (
+                <li key={index}>
+                  {step.type === 'reason' ? (
+                    <>
+                      <strong>Assistant message</strong>
+                      <p>{typeof step.text === 'string' ? step.text : 'No message provided.'}</p>
+                    </>
+                  ) : step.type === 'act' ? (
+                    <>
+                      <strong>Tool request: <code>{tool}</code></strong>
+                      <p>Arguments</p>
+                      <pre>{JSON.stringify(step.args ?? {}, null, 2)}</pre>
+                    </>
+                  ) : step.type === 'observe' ? (
+                    <>
+                      <strong>{step.result?.error ? 'Tool error' : 'Tool result'}: <code>{tool}</code></strong>
+                      <pre>{JSON.stringify(step.result ?? null, null, 2)}</pre>
+                    </>
+                  ) : (
+                    <pre>{JSON.stringify(step, null, 2)}</pre>
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </details>
+      ) : <p>No agent steps were returned.</p>}
+    </div>
+  )
 }
 
 function AIInsight({ stats }) {
-  const [insight, setInsight] = useState({ loading: true, summary: '', error: '' })
+  const [insight, setInsight] = useState({ loading: true, summary: '', toolsUsed: [], steps: [], error: '' })
 
   useEffect(() => {
     let active = true
     const controller = new AbortController()
-    setInsight({ loading: true, summary: '', error: '' })
+    setInsight({ loading: true, summary: '', toolsUsed: [], steps: [], error: '' })
 
-    getAIinsight(stats, controller.signal)
-      .then(summary => {
-        if (active) setInsight({ loading: false, summary, error: '' })
+    loadPlayerInsights({ userId: stats.userId, ...INSIGHT_WEATHER_LOCATION, signal: controller.signal })
+      .then(result => {
+        if (active) setInsight({ ...result, loading: false, error: '' })
       })
       .catch(error => {
         if (active) {
           setInsight({
             loading: false,
             summary: '',
+            toolsUsed: [],
+            steps: [],
             error: error instanceof Error ? error.message : 'Could not load insights',
           })
         }
@@ -64,9 +93,15 @@ function AIInsight({ stats }) {
   return (
     <section aria-labelledby="ai-insight-title">
       <h2 id="ai-insight-title">AI insight</h2>
+      <p>Weather location: {INSIGHT_WEATHER_LOCATION.city}, {INSIGHT_WEATHER_LOCATION.state}</p>
       {insight.loading && <p className="stats-message" role="status">Loading AI insight...</p>}
       {insight.error && <p className="stats-error" role="alert">{insight.error}</p>}
-      {insight.summary && <p className="stats-message">{insight.summary}</p>}
+      {insight.summary && (
+        <>
+          <p className="stats-message">{insight.summary}</p>
+          <AIInsightTrace toolsUsed={insight.toolsUsed} steps={insight.steps} />
+        </>
+      )}
     </section>
   )
 }
@@ -125,11 +160,6 @@ export default function PlayerStatsView({ stats, error, loading, onRefresh, onHo
                 <Stat label="Platform-runner landings" value={stats.platformRunnerLands} />
               </dl>
               <p className="stats-message">Playtime includes completed sessions. Block totals include AI edits.</p>
-              {stats.weatherdata === null && (
-                <p className="stats-message" role="status">
-                  Weather is currently unavailable. AI insights will use your gameplay statistics.
-                </p>
-              )}
               <AIInsight stats={stats} />
             </>
           )}
