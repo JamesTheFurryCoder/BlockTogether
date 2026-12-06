@@ -155,6 +155,7 @@ function arena(t, random = () => 0.5) {
     .replace("import { Engine } from 'noa-engine'", '')
     .replace("import { Entity } from './entity.js'", '')
     .replace("import { enemy } from './enemyArenaShooter.js'", '')
+    .replace("import { createGameplayApi } from './gameplayApi.mjs'", '')
     .replace('export function spawnBullet', 'function spawnBullet')
   const ArenaEntity = function (engine, options) { assert.equal(engine, noa); return spawn(options) }
   ArenaEntity.fromId = Entity.fromId
@@ -173,7 +174,10 @@ function arena(t, random = () => 0.5) {
       addEventListener: (name, callback) => events.set(name, callback),
       body: { appendChild() {} },
     },
+    window: { location: { reload() {} }, addEventListener() {} },
   })
+  const { installGameplayApi } = require('./helpers/gameplayApi.cjs')
+  const recording = installGameplayApi(context)
   vm.runInContext(source + `
     globalThis.game = {
       spawnBullet, enemies, bullets, enemyHit, arenaHud,
@@ -186,7 +190,7 @@ function arena(t, random = () => 0.5) {
   t.after(() => {
     for (const timer of context.game.bullets.values()) clearTimeout(timer)
   })
-  return { ...state, ...context.game, game: context.game, events }
+  return { ...state, ...context.game, game: context.game, events, ...recording }
 }
 
 test('arena waves wait for loaded ground and grow after all enemies are cleared', t => {
@@ -247,6 +251,38 @@ test('arena hits consume bullets once, reduce health, and kill enemies at zero',
   assert.equal(target.destroyed, true)
   assert.equal(bullet.destroyed, true)
   assert.equal(game.playerHealth, 100)
+})
+
+test('arena records each kill, cleared wave, and player death once through the gateway', async t => {
+  let random = 0
+  const state = arena(t, () => ((random++ * 0.137) + 0.1) % 1)
+  const { noa, game, tick, spawnBullet } = state
+  await state.flushGameplay()
+  assert.deepEqual(state.requests[0].body, { userId: 9, game: 'arena-shooter' })
+  tick(150)
+  assert.equal(game.enemies.size, 3)
+  assert.equal(game.pendingEnemies, 0)
+  for (const target of game.enemies.keys()) {
+    target.health = 10
+    const bullet = spawnBullet(target.position, [0, 1, 0], 0, 'player-bullet')
+    game.enemyHit(bullet.id, target)
+    game.enemyHit(bullet.id, target)
+  }
+  for (let n = 0; n < 20; n++) noa.emit('tick', 16)
+  for (let n = 0; n < 10; n++) {
+    spawnBullet(noa.entities.getPosition(noa.playerEntity), [1, 0, 0], 0, 'enemy-bullet')
+    noa.entities.tick(0)
+  }
+  assert.equal(game.gameOver, true)
+  noa.emit('tick', 10000)
+  await state.finishGameplay()
+  const events = state.gameplayEvents()
+  const count = type => events.filter(event => event.type === type).length
+  assert.equal(count('entity_kill'), 3)
+  assert.equal(count('mob_arena_wave_win'), 1)
+  assert.equal(count('game_death'), 1)
+  assert.equal(state.requests.filter(request => request.method === 'PATCH').length, 1)
+  assert.equal(new Set(events.map(event => event.eventId)).size, events.length)
 })
 
 test('restored right-click bullet filter ignores the player and other player bullets', t => {

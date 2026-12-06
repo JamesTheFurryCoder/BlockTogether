@@ -1,0 +1,313 @@
+openapi: 3.0.3
+info:
+  title: BlockTogether AI Agent Service
+  version: 1.2.0
+  description: Internal AI service. Browser requests go through the API Gateway.
+servers:
+- url: http://localhost:4004
+tags:
+- name: AI
+  description: Gameplay insights and block generation
+security:
+- ServiceApiKey: []
+paths:
+  /health:
+    get:
+      operationId: getAiHealth
+      tags:
+      - AI
+      summary: AI service health
+      security: []
+      responses:
+        '200':
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  service:
+                    type: string
+  /insights:
+    post:
+      operationId: createInsight
+      tags:
+      - AI
+      summary: Retrieve player stats, recent sessions and weather with bounded AI tools
+      description: Requires userId; accepts optional city, state, country and question. Tools retrieve
+        records themselves. At most five provider requests total, including selection failures and
+        output corrections, and at most five tool executions. Mock uses three HTTP tools plus formatting.
+        Each live tool is requested by name. One spare step may recover a tool_use_failed rejection
+        or correct parsed final output that fails validation. These share the five-request budget.
+        Other provider errors, invalid JSON syntax and truncated responses are not retried.
+        Sessions are the latest ten, including active sessions, not all-time history. Weather failure
+        produces a warning; stats or session failure is an error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InsightRequest'
+            example:
+              userId: 1
+              city: Tacoma
+      responses:
+        '200':
+          description: Validated insight and server-recorded tool trace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InsightResult'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid internal API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Player not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: AI usage limit reached; wait before retrying
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+        '500':
+          description: Invalid server configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Data/provider failure, invalid AI output, or step limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Groq API key not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /aipromptblocksgenerator:
+    post:
+      operationId: generateAiBlocks
+      tags:
+      - AI
+      summary: Generate raw voxel coordinate text using Groq
+      description: Existing block generator; requires Groq configuration even in mock mode. This legacy
+        route currently does not enforce an internal API key. Browser callers use the gateway.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - prompt
+              properties:
+                prompt:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+      responses:
+        '200':
+          description: One x,y,z,id block per line
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          description: Invalid prompt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Provider failure or incomplete design
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Provider usage limit or missing configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    ServiceApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+  schemas:
+    InsightRequest:
+      type: object
+      required:
+      - userId
+      additionalProperties: false
+      properties:
+        userId:
+          type: integer
+          minimum: 1
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+          default: Tacoma
+        state:
+          type: string
+          minLength: 1
+          maxLength: 100
+        country:
+          type: string
+          minLength: 1
+          maxLength: 100
+        question:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    InsightResult:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - source
+      - summary
+      - highlights
+      - recommendations
+      - sessionNote
+      - weatherNote
+      - toolsUsed
+      - steps
+      - warnings
+      properties:
+        mode:
+          type: string
+          enum:
+          - mock
+          - groq
+        source:
+          type: string
+          enum:
+          - services
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 1200
+        highlights:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: string
+            minLength: 1
+            maxLength: 400
+        recommendations:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: string
+            minLength: 1
+            maxLength: 400
+        weatherNote:
+          type: string
+          description: Server-formatted service weather with a fixed Open-Meteo code mapping, or an explicit unavailable message.
+          minLength: 1
+          maxLength: 600
+        steps:
+          type: integer
+          minimum: 1
+          maximum: 5
+        warnings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 600
+        toolsUsed:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - name
+            - arguments
+            - status
+            properties:
+              name:
+                type: string
+                enum:
+                - getPlayerStats
+                - getSessions
+                - getWeather
+              arguments:
+                oneOf:
+                - type: object
+                  required:
+                  - userId
+                  additionalProperties: false
+                  properties:
+                    userId:
+                      type: integer
+                      minimum: 1
+                - type: object
+                  required:
+                  - city
+                  additionalProperties: false
+                  properties:
+                    city:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                    state:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                    country:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+              status:
+                type: string
+                enum:
+                - success
+                - error
+          minItems: 3
+        sessionNote:
+          type: string
+          minLength: 1
+          maxLength: 600
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+        retryAfterSeconds:
+          type: integer
+          minimum: 1
+          maximum: 3600

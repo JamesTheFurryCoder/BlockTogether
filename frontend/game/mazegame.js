@@ -1,4 +1,34 @@
 import { Engine } from 'noa-engine'
+import { createGameplayApi } from './gameplayApi.mjs'
+
+// API Gateway helpers: sessions, movement samples, maze wins, and session duration.
+function startGameplayRecording() {
+  return createGameplayApi('maze', () => noa.entities.getPosition(noa.playerEntity))
+}
+
+function recordMazeWin(position) {
+  gameplay.record('maze_win', position)
+  void endGameSession()
+}
+
+function endGameSession() {
+  return gameplay.finish()
+}
+
+async function restartGame() {
+  if (restartButton.disabled) return
+  restartButton.disabled = true
+  await endGameSession()
+  window.location.reload()
+}
+
+async function exitToHome() {
+  if (exitButton.disabled) return
+  exitButton.disabled = true
+  if (document.pointerLockElement) document.exitPointerLock()
+  await endGameSession()
+  window.location.href = '/'
+}
 
 // Cells are addressed as maze[row][column]: 0 = path, 1 = wall,
 // 2 = start, and 3 = end. Odd dimensions leave a solid outer wall.
@@ -62,6 +92,7 @@ const noa = new Engine({
 })
 
 const move = noa.entities.getMovement(noa.playerEntity)
+const gameplay = startGameplayRecording()
 
 // Adjust the jump strength (default is typically around 10)
 move.jumpImpulse = 5
@@ -164,7 +195,7 @@ Object.assign(restartButton.style, {
 });
 restartButton.addEventListener('click', event => {
   event.stopPropagation();
-  window.location.reload();
+  void restartGame();
 });
 winState.appendChild(restartButton);
 winState.addEventListener('mousedown', event => event.stopPropagation());
@@ -178,6 +209,7 @@ noa.on('tick', () => {
     const mazePositionId = maze[row]?.[column];
     if (mazePositionId === 3) {
       triggered = true;
+      recordMazeWin(playerPosition);
       document.body.appendChild(winState);
       if (document.pointerLockElement) document.exitPointerLock();
       restartButton.focus();
@@ -209,8 +241,7 @@ exitButton.addEventListener('mousedown', event => {
 
 exitButton.addEventListener('click', event => {
   event.stopPropagation()
-  if (document.pointerLockElement) document.exitPointerLock()
-  window.location.href = '/'
+  void exitToHome()
 })
 
 export default noa

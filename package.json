@@ -5,8 +5,9 @@
     "install-all": "npm install && npm --prefix backend/api-gateway install && npm --prefix backend/player-data-service install && npm --prefix backend/external-api-service install && npm --prefix backend/ai-agent-service install && npm --prefix frontend install",
     "seed": "npm --prefix backend/player-data-service run seed",
     "start:services": "concurrently -n player,external,ai,gateway -c blue,magenta,yellow,green \"npm --prefix backend/player-data-service start\" \"npm --prefix backend/external-api-service start\" \"npm --prefix backend/ai-agent-service start\" \"npm --prefix backend/api-gateway start\"",
-    "lint:api": "redocly lint backend/api-gateway/openapi.yaml backend/player-data-service/openapi.yaml backend/external-api-service/openapi.yaml",
-    "test:api": "node --test backend/api-tests/*.test.mjs"
+    "lint:api": "redocly lint backend/api-gateway/openapi.yaml backend/player-data-service/openapi.yaml backend/external-api-service/openapi.yaml backend/ai-agent-service/openapi.yaml",
+    "test:api": "node --test backend/api-tests/*.test.mjs",
+    "test:ai": "node --test tests/aiAgent.test.cjs tests/aiInsights.test.cjs tests/aiInsightsIntegration.test.cjs tests/aiBlockGenerator.test.cjs"
   },
   "dependencies": {
     "noa-engine": "^0.33.0"

@@ -72,9 +72,15 @@ test("7. Full CRUD: start, end and delete a session", async () => {
 });
 
 test("8. AI mock: POST /api/ai/insights returns a summary (needs AI_MODE=mock)", async () => {
-  const stats = { totalSessions: 6, totalPlaytimeMinutes: 157, blocksPlaced: 8, blocksBroken: 6 };
-  const { status, body } = await call("/api/ai/insights", { method: "POST", body: { stats } });
+  const { body: stats } = await call("/api/players/1/stats");
+  const { status, body } = await call("/api/ai/insights", { method: "POST", body: { userId: 1 } });
   assert.equal(status, 200);
+  assert.ok(body.summary.includes(`${stats.totalSessions} sessions`));
+  assert.deepEqual(body.toolsUsed.map(tool => tool.name), ["getPlayerStats", "getSessions", "getWeather"]);
+  assert.equal(body.toolsUsed[0].status, "success");
+  assert.equal(body.toolsUsed[1].status, "success");
+  assert.equal(body.steps, 4);
+  assert.equal(typeof body.sessionNote, "string");
   assert.equal(body.mode, "mock");
   assert.equal(typeof body.summary, "string");
   assert.ok(body.summary.trim().length > 0);

@@ -122,6 +122,41 @@ h1 {
 
 .stats-message,
 .stats-error,
+.ai-insight-trace {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ai-insight-trace details,
+.ai-insight-trace > p + p {
+  margin-top: 12px;
+}
+
+.ai-insight-trace summary {
+  cursor: pointer;
+  color: var(--green-dark);
+  font-weight: 600;
+}
+
+.ai-insight-steps {
+  padding-left: 24px;
+}
+
+.ai-insight-steps li + li {
+  margin-top: 16px;
+}
+
+.ai-insight-steps pre {
+  max-height: 280px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #e8e9e4;
+  border-radius: 8px;
+  background: #f5f7f2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .break-reminder {
   margin-top: 20px;
 }
@@ -155,3 +190,12 @@ h1 {
     padding: 22px;
   }
 }
+
+.ai-insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 1rem; margin: 1rem 0; }
+.ai-insight-card { background: #f5f8f3; border: 1px solid #d9e3d6; border-radius: 16px; padding: 1.25rem; }
+.ai-insight-card h3 { margin-top: 0; color: #23492e; }
+.ai-insight-card ul { padding-left: 1.2rem; }
+.ai-insight-card li + li { margin-top: .6rem; }
+.ai-insight-result { line-height: 1.6; overflow-wrap: anywhere; }
+.ai-insight-sources { padding: 1rem 0; }
+.ai-insight-sources summary { cursor: pointer; font-weight: 600; }

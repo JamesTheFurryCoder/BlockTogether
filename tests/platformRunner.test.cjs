@@ -6,6 +6,7 @@ const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
 const { buildSync } = require('../frontend/node_modules/esbuild')
+const { installGameplayApi } = require('./helpers/gameplayApi.cjs')
 
 // Use the real noa entity systems, voxel collision solver and Babylon meshes.
 // Only the browser/window and chunk transport are replaced for headless tests.
@@ -34,6 +35,7 @@ function assertPosition(actual, expected, message) {
 const source = fs.readFileSync(path.join(__dirname, '../frontend/game/platformrunner.js'), 'utf8')
   .replace("import { Engine } from 'noa-engine'", '')
   .replace("import { Entity } from './entity.js'", '')
+  .replace("import { createGameplayApi } from './gameplayApi.mjs'", '')
   .replaceAll('export function ', 'function ')
   .replace('export const chaser', 'const chaser')
   .replace('export default noa', 'globalThis.game = { noa, getPlatform, getPlatforms, getPlatformIndex, getNextPlatforms, chaser }')
@@ -100,11 +102,15 @@ function startGame(t) {
     Engine, Entity,
     document: {
       addEventListener: (event, listener) => documentHandlers.set(event, listener),
-      createElement: () => ({ style: {} }),
+      createElement: () => {
+        const handlers = new Map()
+        return { style: {}, handlers, addEventListener: (name, handler) => handlers.set(name, handler) }
+      },
       body: { appendChild: element => elements.push(element) },
     },
-    window: { addEventListener: (event, listener) => windowHandlers.set(event, listener) },
+    window: { location: {}, addEventListener: (event, listener) => windowHandlers.set(event, listener) },
   })
+  const recording = installGameplayApi(context)
   vm.runInContext(source, context)
   const { noa, chaser } = context.game
   t.after(() => {
@@ -128,7 +134,7 @@ function startGame(t) {
     return data
   }
   return {
-    ...context.game, chunk,
+    ...context.game, chunk, ...recording, elements, windowHandlers,
     body: noa.entities.getPhysicsBody(noa.playerEntity),
     tick: (count = 1, dt = 1000 / 30) => {
       for (let frame = 0; frame < count; frame++) {
@@ -325,8 +331,8 @@ test('jump buffering and coyote time forgive slightly early and late jump input'
   assert.ok(body.velocity[1] > 0, 'a jump just past the edge should still work')
 })
 
-test('chaser waits for movement, honors the head start, pauses and resets the run on capture', t => {
-  const { noa, chaser, tick, hud } = startGame(t)
+test('chaser waits for movement, honors the head start, pauses and resets the run on capture', async t => {
+  const { noa, chaser, tick, hud, flushGameplay, gameplayEvents } = startGame(t)
   const chaserStart = chaser.position
   tick(120)
   assertPosition(chaser.position, chaserStart)
@@ -347,6 +353,35 @@ test('chaser waits for movement, honors the head start, pauses and resets the ru
   // Capture should not repeatedly kill the player on their new spawn.
   tick(120)
   assert.ok(hud().includes('Caught: 1'))
+  await flushGameplay()
+  assert.equal(gameplayEvents().filter(event => event.type === 'game_death').length, 1)
+})
+
+test('platform runner records touchdowns and lava deaths without counting spawn or standing still', async t => {
+  const game = startGame(t)
+  game.tick(3)
+  await game.flushGameplay()
+  assert.deepEqual(game.requests[0].body, { userId: 9, game: 'platform-runner' })
+  assert.equal(game.gameplayEvents().filter(event => event.type === 'platform_runner_land').length, 0)
+  const pad = game.getPlatform(0)
+  assert.equal(jumpBetween(game, pad, game.getNextPlatforms(pad)[0], { fromRest: true }), true)
+  game.noa.inputs.state.forward = false
+  game.tick(10)
+  await game.flushGameplay()
+  assert.equal(game.gameplayEvents().filter(event => event.type === 'platform_runner_land').length, 1)
+  game.noa.entities.setPosition(game.noa.playerEntity, [10, 1, 10])
+  game.tick()
+  game.tick(10)
+  await game.flushGameplay()
+  const deaths = game.gameplayEvents().filter(event => event.type === 'game_death')
+  assert.equal(deaths.length, 1)
+  assert.equal(deaths[0].x, 10)
+  assert.equal(game.gameplayEvents().filter(event => event.type === 'platform_runner_land').length, 1)
+  game.windowHandlers.get('pagehide')()
+  await game.finishGameplay()
+  assert.equal(game.requests.filter(request => request.method === 'PATCH').length, 1)
+  assert.ok(game.requests.every(request => request.keepalive))
+  assert.equal(game.intervals.size, 0)
 })
 
 test('all fork exits and journey jumps are reachable with the actual physics solver', t => {

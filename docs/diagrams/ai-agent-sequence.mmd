@@ -1,27 +1,26 @@
 sequenceDiagram
-  autonumber
-  actor U as User
-  participant R as React (5173)
-  participant G as API Gateway (3000)
-  participant A as AI Agent Service (4004)
+  participant R as React
+  participant G as Gateway
+  participant A as AI agent
   participant Q as Groq
-  participant P as Player Data Service (4001)
-  participant E as External API Service (4003)
-
-  U->>R: Ask for a playtime and weather tip
-  R->>G: POST /api/ai/insights
-  G->>A: POST /insights (x-api-key)
-  A->>Q: messages + tool schemas
-  Q-->>A: call getPlayerStats(userId)
-  A->>P: GET /users/1/stats (x-api-key)
-  P-->>A: stats JSON
-  A->>Q: tool result
-  Q-->>A: call getWeather(city)
-  A->>E: GET /weather?city=... (x-api-key)
-  E-->>A: weather JSON
-  A->>Q: tool result
-  Q-->>A: final answer
-  A->>A: validate JSON schema, add toolsUsed
-  A-->>G: 200 { result, toolsUsed, aiGenerated: true }
-  G-->>R: 200 JSON
-  R-->>U: Cards + "How this answer was produced"
+  participant S as Data services
+  R->>G: Player ID and named location
+  G->>A: POST /insights with internal key
+  loop At most four tool-selection rounds
+    A->>Q: Identifiers, schemas, prior observations
+    Q-->>A: Tool name and JSON arguments
+    A->>A: Validate arguments and tool budget
+    A->>S: Stats, recent sessions or weather with key
+    S-->>A: Record data or error
+    A->>A: Validate data and record tool status
+  end
+  A->>Q: Separate strict JSON completion
+  Q-->>A: Summary and card fields
+  opt Invalid fields and a fifth step remains
+    A->>Q: Same observations and validation feedback
+    Q-->>A: Corrected JSON fields
+  end
+  A->>A: Validate fields; attach trace and step count
+  A-->>G: Result JSON or friendly error
+  G-->>R: Preserve status and retry metadata
+  R->>R: Validate response; render cards and sources

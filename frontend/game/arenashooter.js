@@ -1,6 +1,45 @@
 import { Engine } from 'noa-engine'
 import { Entity } from './entity.js'
 import { enemy } from './enemyArenaShooter.js'
+import { createGameplayApi } from './gameplayApi.mjs'
+
+// API Gateway helpers: sessions, movement, kills, cleared waves, deaths, and duration.
+function startGameplayRecording() {
+  return createGameplayApi('arena-shooter', () => noa.entities.getPosition(noa.playerEntity))
+}
+
+function recordEnemyKill(position) {
+  gameplay.record('entity_kill', position)
+}
+
+function recordWaveWin() {
+  gameplay.record('mob_arena_wave_win')
+}
+
+function recordGameDeath() {
+  gameplay.record('game_death')
+  void endGameSession()
+}
+
+function endGameSession() {
+  return gameplay.finish()
+}
+
+let restarting = false
+async function restartGame() {
+  if (restarting) return
+  restarting = true
+  await endGameSession()
+  window.location.reload()
+}
+
+async function exitToHome() {
+  if (exitButton.disabled) return
+  exitButton.disabled = true
+  if (document.pointerLockElement) document.exitPointerLock()
+  await endGameSession()
+  window.location.href = '/'
+}
 
 const PLAYER_BULLET_SPEED = 20
 // Times are in milliseconds; speeds are in world units per second.
@@ -35,6 +74,7 @@ const noa = new Engine({
   chunkAddDistance: [2, 1],
   chunkRemoveDistance: [3, 2],
 })
+const gameplay = startGameplayRecording()
 
 // noa creates the player directly, so it has no Entity wrapper to hold its name.
 const player = {
@@ -44,6 +84,7 @@ const player = {
 
 let playerHealth = 100
 let wave = 0
+let lastCompletedWave = 0
 let pendingEnemies = 0
 let nextWaveIn = 1500
 let nextSpawnIn = 0
@@ -143,7 +184,10 @@ function enemyHit(otherId, self) {
   //console.log(other?.entityName)
   self.health = Math.max(0, self.health - ARENA.bulletDamage)
   other.destroy() // One bullet can only deal damage once.
-  if (self.health === 0) self.destroy()
+  if (self.health === 0) {
+    recordEnemyKill(self.position)
+    self.destroy()
+  }
 }
 
 function bulletHit(otherId, self) {
@@ -154,6 +198,7 @@ function bulletHit(otherId, self) {
     self.destroy()
     if (playerHealth === 0) {
       gameOver = true
+      recordGameDeath()
       for (const target of enemies.keys()) {
         if (!target.destroyed) target.stop()
       }
@@ -170,7 +215,7 @@ function bulletHit(otherId, self) {
 
 document.addEventListener('keydown', event => {
   if (gameOver && event.code === 'Enter') {
-    window.location.reload()
+    void restartGame()
   }
 })
 
@@ -310,6 +355,10 @@ noa.on('tick', dt => {
   }
   const playerPosition = noa.entities.getPosition(player.id)
   if (enemies.size === 0 && pendingEnemies === 0) {
+    if (wave > lastCompletedWave) {
+      lastCompletedWave = wave
+      recordWaveWin()
+    }
     nextWaveIn = Math.max(0, nextWaveIn - dt)
     if (nextWaveIn === 0) {
       wave++
@@ -374,6 +423,5 @@ exitButton.addEventListener('mousedown', event => {
 
 exitButton.addEventListener('click', event => {
   event.stopPropagation()
-  if (document.pointerLockElement) document.exitPointerLock()
-  window.location.href = '/'
+  void exitToHome()
 })
