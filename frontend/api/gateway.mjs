@@ -7,6 +7,11 @@ export async function gatewayRequest(path, options = {}) {
     const result = await response.json().catch(() => ({}))
     const error = new Error(result.error || `The API Gateway returned HTTP ${response.status}.`)
     error.status = response.status
+    if (response.status === 429 && Number.isInteger(result.retryAfterSeconds)
+        && result.retryAfterSeconds > 0 && result.retryAfterSeconds <= 3600) {
+      error.retryAfterSeconds = result.retryAfterSeconds
+      error.message += ' Try again in ' + result.retryAfterSeconds + ' seconds.'
+    }
     throw error
   }
   return response
@@ -48,7 +53,7 @@ export async function loadPlayerStats({ signal } = {}) {
   return stats
 }
 
-// Only lookup identifiers are sent; the agent's tools retrieve stats and weather.
+// Only lookup identifiers are sent; the agent's tools retrieve statistics, sessions, and weather.
 export async function loadPlayerInsights({ userId, city, state, country, signal } = {}) {
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     throw new Error('A valid player ID is required to load insights.')
@@ -60,16 +65,26 @@ export async function loadPlayerInsights({ userId, city, state, country, signal 
     signal,
   })
   const data = await response.json()
-  if (typeof data?.summary !== 'string' || !data.summary.trim()) {
-    throw new Error('The AI service returned an empty insight.')
+  return validateInsightResponse(data, userId)
+}
+
+export function validateInsightResponse(data, expectedUserId) {
+  const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
+  if (!data || !['mock', 'groq'].includes(data.mode) || data.source !== 'services'
+      || !text(data.summary, 1200) || !text(data.sessionNote, 600) || !text(data.weatherNote, 600)
+      || !['highlights', 'recommendations'].every(key => Array.isArray(data[key])
+        && data[key].length >= 1 && data[key].length <= 4 && data[key].every(v => text(v, 400)))
+      || !Array.isArray(data.toolsUsed) || data.toolsUsed.length < 3 || data.toolsUsed.length > 5
+      || !data.toolsUsed.every(tool => tool && ['getPlayerStats', 'getSessions', 'getWeather'].includes(tool.name)
+        && ['success', 'error'].includes(tool.status) && tool.arguments && typeof tool.arguments === 'object'
+        && !Array.isArray(tool.arguments))
+      || !['getPlayerStats', 'getSessions'].every(name => data.toolsUsed.some(tool => tool.name === name
+        && tool.status === 'success' && Number.isSafeInteger(tool.arguments.userId) && tool.arguments.userId > 0
+        && (expectedUserId === undefined || tool.arguments.userId === expectedUserId)))
+      || !data.toolsUsed.some(tool => tool.name === 'getWeather')
+      || !Number.isInteger(data.steps) || data.steps < 1 || data.steps > 5
+      || !Array.isArray(data.warnings) || !data.warnings.every(v => text(v, 600))) {
+    throw new Error('The AI service returned an unexpected insight. Please try again.')
   }
-  return {
-    summary: data.summary.trim(),
-    toolsUsed: Array.isArray(data.toolsUsed)
-      ? data.toolsUsed.filter(tool => typeof tool === 'string' && tool.trim())
-      : [],
-    steps: Array.isArray(data.steps)
-      ? data.steps.filter(step => step && typeof step === 'object' && !Array.isArray(step))
-      : [],
-  }
+  return data
 }

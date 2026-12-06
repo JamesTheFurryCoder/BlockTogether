@@ -25,7 +25,7 @@
 | Weather lookup (external API) | Implemented |
 | AI insights in mock mode | Implemented |
 | AI block generator from a text prompt | Implemented through the gateway (requires a Groq key) |
-| AI agent with tool calling and `toolsUsed` | TODO: update when finished |
+| AI agent with tool calling and `toolsUsed` | Implemented; live integration smoke test pending |
 | Voxel home world, maze and arena shooter minigames | Implemented; home saves and gameplay tracking use the gateway |
 | Gateway-only frontend | Implemented with the existing React views; React Router remains future work |
 
@@ -45,16 +45,43 @@
 | API Gateway | 3000 | Only public entry point: routes, key forwarding, `/api/health`, `/docs` | none | All services | Abdullah |
 | Player Data Service | 4001 | Accounts, worlds, play sessions, gameplay events, statistics | SQLite `players.db` (users, world_blocks, sessions, events) | none | Abdullah |
 | External API Service | 4003 | Weather lookup | none | Open-Meteo APIs | James |
-| AI Agent Service | 4004 | AI insights and block generation | none | Groq API; tools call the Player Data and External API services (TODO: confirm when tool calling is merged) | Cristian |
+| AI Agent Service | 4004 | AI insights and block generation | none | Groq API; tools call the Player Data and External API services | Cristian |
 | Legacy backend | 3001 | Old stats and world saving; being retired | `backend/SqlDatabase` (legacy) | none | all |
 
 ### Diagrams
 
 ![Microservices architecture](docs/diagrams/architecture.png)
 
-![AI agent sequence](docs/diagrams/ai-agent-sequence.png)
+```mermaid
+sequenceDiagram
+  participant R as React
+  participant G as Gateway
+  participant A as AI agent
+  participant Q as Groq
+  participant S as Data services
+  R->>G: Player ID and named location
+  G->>A: POST /insights with internal key
+  loop At most four tool-selection rounds
+    A->>Q: Identifiers, schemas, prior observations
+    Q-->>A: Tool name and JSON arguments
+    A->>A: Validate arguments and tool budget
+    A->>S: Stats, recent sessions or weather with key
+    S-->>A: Record data or error
+    A->>A: Validate data and record tool status
+  end
+  A->>Q: Separate strict JSON completion
+  Q-->>A: Summary and card fields
+  opt Invalid fields and a fifth step remains
+    A->>Q: Same observations and validation feedback
+    Q-->>A: Corrected JSON fields
+  end
+  A->>A: Validate fields; attach trace and step count
+  A-->>G: Result JSON or friendly error
+  G-->>R: Preserve status and retry metadata
+  R->>R: Validate response; render cards and sources
+```
 
-The sequence diagram shows the tool-calling design for the AI Agent Service. TODO (Cristian): make sure it matches the final implementation before submitting.
+The diagram shows Groq mode. All selection and final-output attempts share a five-request limit. A normal run uses three named tool requests and one final JSON request. The spare fifth step can recover one tool-selection rejection or correct invalid final fields, never both. Mock mode skips Groq and runs three handlers followed by formatting. Source: [AI sequence](docs/diagrams/ai-agent-sequence.mmd).
 
 ## 3. Data
 
@@ -90,7 +117,7 @@ All public routes are on the gateway at `http://localhost:3000`. Interactive doc
 | API Gateway (complete public API) | http://localhost:3000/docs |
 | Player Data Service | http://localhost:4001/docs |
 | External API Service | http://localhost:4003/docs |
-| AI Agent Service | TODO (Cristian): add `openapi.yaml` and `/docs` |
+| AI Agent Service | http://localhost:4004/docs |
 
 | Method | Public path | Service | Purpose |
 |---|---|---|---|
@@ -108,37 +135,102 @@ All public routes are on the gateway at `http://localhost:3000`. Interactive doc
 | POST | `/api/ai/insights` | AI | AI summary of player stats |
 | POST | `/api/ai/blocks` | AI | Block list from a text prompt |
 
-**Errors** always use one shape: `{ "error": "message" }`, with 400, 401, 404, 409 for bad input, 502 when the gateway cannot reach a service, and 503 when the AI provider is unavailable.
+**Errors** always use one shape: `{ "error": "message" }`, with 400, 401, 404, 409 for bad input, 502 when the gateway cannot reach a service, and 503 for unavailable AI configuration. AI insight rate limits return 429 with retry metadata; provider/validation failures return 502.
 
-**Service-to-service composition.** The gateway adds the internal `x-api-key` header to every request and passes each service's status code and body back unchanged. Every service route except `GET /health` and `/docs` returns 401 without that key. TODO (Cristian): describe the AI tool calls that read data from the Player Data and External API services.
+**Service-to-service composition.** The gateway adds the internal `x-api-key` header to every request and passes each service's status code and body back unchanged. The AI `/insights` route checks that key; its public documentation and health routes do not. The legacy block-generation route does not enforce the internal key. AI handlers call the Player Data and External API services with the key; the browser never sends it.
 
-**OpenAPI lint** (`npm run lint:api`): all three specifications pass.
+**OpenAPI lint** (`npm run lint:api`) validates all four specifications, including the AI service.
 
 ```text
 backend/api-gateway/openapi.yaml: validated
 backend/player-data-service/openapi.yaml: validated
 backend/external-api-service/openapi.yaml: validated
+backend/ai-agent-service/openapi.yaml: validated
 Woohoo! Your API descriptions are valid.
 ```
 
 ## 5. AI Agent
 
-TODO (Cristian): replace this section with the final design. Required content:
+**User task:** explain the signed-in player's gameplay and recent sessions, with
+weather as optional context. React sends `{userId, city, state, country}` to
+`POST /api/ai/insights`. An optional `question` must be about that player.
+The agent retrieves the records itself, then returns validated JSON for cards.
 
-- **User task:** TODO (for example, "explain my playtime and suggest a break plan").
-- **Tools** (each calls another service with `x-api-key`):
+| Tool | Inputs | Service request |
+|---|---|---|
+| `getPlayerStats` | `userId` | Player `GET /users/:id/stats` |
+| `getSessions` | `userId` | Player `GET /sessions?userId=:id&limit=10&offset=0` |
+| `getWeather` | `city`, optional `state`, `country` | External `GET /weather?...` |
 
-| Tool | Purpose | Arguments | Calls |
-|---|---|---|---|
-| TODO `getPlayerStats` | Read the player's statistics | `userId` | Player Data Service `GET /users/:id/stats` |
-| TODO `getWeather` | Read the weather for a city | `city` | External API Service `GET /weather` |
+The handlers attach internal API keys and validate returned records. Session
+history is the latest ten sessions, including active ones, and is presented
+separately from all-time totals. Stats or session failures return an error;
+weather failure returns a warning and an honest unavailable state. Saved block
+counts exclude untouched generated terrain; the model receives this count as
+`savedNonAirBlockEdits`. The weather card uses service data and a fixed
+Open-Meteo code mapping, so the model cannot change the displayed condition.
 
-- **Output schema:** TODO (also shown in the gateway and AI service `openapi.yaml`).
-- **Sample `toolsUsed` trace:** TODO.
-- **Guardrails:** TODO (step limit, input length limit, timeout, 429/503 messages, mock mode `AI_MODE=mock`).
-- **Limitations and ethics:** AI text can be wrong, so the UI labels it as AI-generated; the assistant only reads gameplay statistics (no personal data beyond a username); players should not rely on it for health advice.
+**Example response** (mock mode, empty account):
 
-What exists today: `POST /insights` (mock or Groq summary of stats) and `POST /aipromptblocksgenerator` (Groq block list), both behind the gateway.
+```json
+{
+  "mode": "mock",
+  "source": "services",
+  "summary": "You completed 0 sessions with 0 minutes of total playtime.",
+  "highlights": ["You placed 0 blocks and broke 0 blocks."],
+  "recommendations": ["Choose a short goal for your next session and take breaks when you need them."],
+  "sessionNote": "No sessions are recorded yet. Play a game, exit to home, and refresh.",
+  "weatherNote": "Tacoma: 9°C; daytime; overcast.",
+  "toolsUsed": [
+    {"name":"getPlayerStats","arguments":{"userId":1},"status":"success"},
+    {"name":"getSessions","arguments":{"userId":1},"status":"success"},
+    {"name":"getWeather","arguments":{"city":"Tacoma"},"status":"success"}
+  ],
+  "steps": 4,
+  "warnings": []
+}
+```
+
+This is illustrative weather, not a fixed forecast. `summary` allows up to 1200
+characters; `highlights` and `recommendations` have 1-4 strings of up to 400
+characters; `sessionNote` and `weatherNote` allow up to 600 characters. Both
+OpenAPI documents describe the full result. React checks its shape before
+rendering cards and “How this answer was made.”
+
+**Guardrails:** at most five provider requests, reserving the last for structured
+JSON, and five total tool executions. The agent requests each required tool by
+name. One provider `tool_use_failed` rejection can retry at lower temperature;
+the failed attempt counts in the five-request limit, and completed tools are
+not repeated. If the first final response parses but fails field validation,
+the same spare fifth step may request one correction using the retrieved data.
+No sixth request is allowed. Other provider errors, malformed JSON and truncated
+responses are not retried. Invalid output remains an error after the budget ends.
+Tools are allowlisted and bound to the supplied player/location. Input records,
+arbitrary URLs, question-only/all-player requests and extra fields are rejected.
+The 35-second deadline includes 10-second data-service limits. The server checks
+JSON fields/types/lengths and owns the trace; the model cannot invent `toolsUsed`.
+429 responses carry a friendly message, `Retry-After`, and `retryAfterSeconds`.
+There is no silent fallback from Groq to mock mode.
+
+**Mock:** `AI_MODE=mock` calls all three tools over HTTP and formats deterministic
+JSON in four steps, without Groq. **Live:** set `AI_MODE=groq`, a private
+`GROQ_API_KEY`, and `GROQ_MODEL` in the AI service's `.env`, then restart it.
+Automated tests simulate Groq. Cristian verified live Groq cards for an empty
+account on December 6, 2026; repeat the live check after configuration changes.
+
+**Course connection:** the team's Activity 9a `tools.js` → `handlers.js` →
+`agent.js` separation expresses tool definitions, service execution and the
+model/tool-result loop. `insights.js` adds explicit input/output contracts;
+OpenAPI and React connect REST documentation and UI state. See the
+[AI service guide](backend/ai-agent-service/README.md) for the file-by-file mapping,
+request migration, limits, tests and provider references. Exact lecture slide
+references need checking against the course materials.
+
+**Limitations:** output is labelled as AI-generated or mock and can be wrong.
+Suggestions are not medical advice; weather does not explain player behaviour.
+Session history is a bounded sample. Internal service keys do not implement
+per-user authorization. The separate block generator still returns raw coordinate
+text and requires Groq even when insights use mock mode.
 
 ## 6. Setup and Run
 
@@ -168,7 +260,7 @@ TODO: replace the two start steps with a single `npm start` once the root script
 | `backend/api-gateway/.env.example` | `PORT=3000`, `SERVICE_API_KEY=tcss460-secret`, `PLAYER_URL=http://localhost:4001`, `EXTERNAL_API_URL=http://localhost:4003`, `AI_AGENT_URL=http://localhost:4004` |
 | `backend/player-data-service/.env.example` | `PORT=4001`, `SERVICE_API_KEY`, `BREAK_AFTER_MINUTES=60` |
 | `backend/external-api-service/.env.example` | `PORT=4003`, `SERVICE_API_KEY` |
-| `backend/ai-agent-service/.env.example` | `PORT=4004`, `SERVICE_API_KEY`, `AI_MODE=mock`, `GROQ_API_KEY=`, `GROQ_MODEL=openai/gpt-oss-20b` |
+| `backend/ai-agent-service/.env.example` | `PORT=4004`, `SERVICE_API_KEY`, `AI_MODE=mock`, `GROQ_API_KEY=`, `GROQ_MODEL=openai/gpt-oss-20b`, `PLAYER_URL=http://localhost:4001`, `EXTERNAL_API_URL=http://localhost:4003` |
 
 **URLs:** website `http://localhost:5173`, gateway `http://localhost:3000`, health `http://localhost:3000/api/health`.
 
@@ -185,7 +277,7 @@ TODO: replace the two start steps with a single `npm start` once the root script
 
 ## 7. Testing
 
-Run with the services started: `npm run test:api` (Node's built-in test runner, file `backend/api-tests/gateway.test.mjs`). Test 10 needs the External API Service stopped: `EXPECT_EXTERNAL_DOWN=1 npm run test:api`. Last run: all passed.
+Run with the services started: `npm run test:api` (Node's built-in test runner, file `backend/api-tests/gateway.test.mjs`). Test 10 needs the External API Service stopped: `EXPECT_EXTERNAL_DOWN=1 npm run test:api`. The table below records the earlier team API test report. Re-run these checks against the integrated services before the demo.
 
 | # | Request | Expected | Actual | Result |
 |---|---|---|---|---|
@@ -203,9 +295,9 @@ Run with the services started: `npm run test:api` (Node's built-in test runner, 
 | 12 | `GET http://localhost:4003/weather` without `x-api-key` | 401 | 401 | pass |
 | 13 | `GET /docs` on the gateway, Player Data Service and External API Service | 200 | 200 | pass |
 
-The game tests run with `npm test`. For the gateway gameplay and statistics flow alone, run `node --test tests/playerSave.test.cjs tests/gameplayRecorder.test.cjs tests/gatewayGameplay.test.cjs`. These tests start isolated services with a temporary SQLite database; they do not change your player data.
+Run `npm run test:ai` for AI guardrail and HTTP integration tests (no live Groq key required). The game tests run with `npm test`. For the gateway gameplay and statistics flow alone, run `node --test tests/playerSave.test.cjs tests/gameplayRecorder.test.cjs tests/gatewayGameplay.test.cjs`. These tests start isolated services with a temporary SQLite database; they do not change your player data.
 
-The home world records sessions, changed positions once per second, and manual and AI block edits. Replacing an existing block through AI records a break and a placement; unchanged blocks do not add events. Unsent events and world chunks are backed up locally and retried; event IDs prevent replay from increasing counters twice. Playtime is rounded to minutes and includes completed sessions. Saved-block counts exclude untouched generated terrain. Existing data in the legacy port 3001 database is not automatically migrated into the Player Data Service.
+See the [gameplay integration guide](backend/player-data-service/README.md) for event and session details. The home world records sessions, changed positions once per second, and manual and AI block edits. Replacing an existing block through AI records a break and a placement; unchanged blocks do not add events. Unsent events and world chunks are backed up locally and retried; event IDs prevent replay from increasing counters twice. Playtime is rounded to minutes and includes completed sessions. Saved-block counts exclude untouched generated terrain. Existing data in the legacy port 3001 database is not automatically migrated into the Player Data Service.
 
 ## 8. Team
 
@@ -229,4 +321,4 @@ TODO (Sprint 3, same headings as the status reports): Team Status, Sprint Goal, 
 
 ### Challenges and future work
 
-TODO: add team challenges. Known work left today: remove the unused legacy backend; add React Router views; add AI tool calling.
+TODO: add the final team retrospective. Remaining integration work includes a live Groq tool-calling smoke test, review/merge of the combined AI branch, and the final demo. Existing dependency audit findings in the root development tooling need a separate reviewed update.

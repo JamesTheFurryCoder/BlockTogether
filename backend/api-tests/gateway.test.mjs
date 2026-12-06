@@ -75,9 +75,15 @@ test("8. AI mock: POST /api/ai/insights returns a summary (needs AI_MODE=mock)",
   const { body: stats } = await call("/api/players/1/stats");
   const { status, body } = await call("/api/ai/insights", { method: "POST", body: { userId: 1 } });
   assert.equal(status, 200);
-  assert.equal(body.mode, "mock");
   assert.ok(body.summary.includes(`${stats.totalSessions} sessions`));
-  assert.deepEqual(body.toolsUsed, ["get_player_stats"]);
+  assert.deepEqual(body.toolsUsed.map(tool => tool.name), ["getPlayerStats", "getSessions", "getWeather"]);
+  assert.equal(body.toolsUsed[0].status, "success");
+  assert.equal(body.toolsUsed[1].status, "success");
+  assert.equal(body.steps, 4);
+  assert.equal(typeof body.sessionNote, "string");
+  assert.equal(body.mode, "mock");
+  assert.equal(typeof body.summary, "string");
+  assert.ok(body.summary.trim().length > 0);
 });
 
 test("9. 400: GET /api/weather without a city", async () => {

@@ -391,49 +391,77 @@ paths:
   /api/ai/insights:
     post:
       operationId: getAiInsights
-      tags: [AI]
-      summary: Explain gameplay statistics and weather with a tool-calling agent (mock or Groq mode)
+      tags:
+      - AI
+      summary: Retrieve player stats, recent sessions and weather with bounded AI tools
+      description: Requires userId; accepts optional city, state, country and question. Tools retrieve records
+        themselves. At most four tool-selection rounds and one final JSON round, with at most five tool
+        executions. Mock runs all three HTTP tools and deterministic formatting (four steps). Sessions are
+        the latest ten, including active sessions, not all-time history. Weather failure produces a warning;
+        stats or session failure is an error.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              anyOf:
-                - required: [userId]
-                - required: [question]
-              properties:
-                userId: { type: integer, minimum: 1, description: Fetch this player's latest full statistics }
-                question: { type: string, minLength: 1, maxLength: 5000, description: Question and appended lookup details must fit within 5000 characters, example: Compare all players' gameplay stats }
-                city: { type: string, minLength: 1, example: Tacoma }
-                state: { type: string, minLength: 1, example: Washington }
-                country: { type: string, minLength: 1, example: US }
-              not:
-                required: [stats]
+              $ref: '#/components/schemas/InsightRequest'
+            example:
+              userId: 1
+              city: Tacoma
       responses:
         '200':
-          description: Summary
+          description: Validated insight and server-recorded tool trace
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  mode: { type: string, enum: [mock, groq] }
-                  summary: { type: string }
-                  toolsUsed:
-                    type: array
-                    items: { type: string }
-                  steps:
-                    type: array
-                    description: Groq agent trace, including tool arguments and results
-                    items: { type: object, additionalProperties: true }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '502': { $ref: '#/components/responses/BadGateway' }
-        '503':
-          description: AI provider is not configured
+                $ref: '#/components/schemas/InsightResult'
+        '400':
+          description: Invalid request
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Missing or invalid internal API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Player not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: AI usage limit reached; wait before retrying
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+        '500':
+          description: Invalid server configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Data/provider failure, invalid AI output, or step limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Groq API key not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/ai/blocks:
     post:
       operationId: generateBlocks
@@ -491,10 +519,150 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    InsightRequest:
+      type: object
+      required:
+      - userId
+      additionalProperties: false
+      properties:
+        userId:
+          type: integer
+          minimum: 1
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+          default: Tacoma
+        state:
+          type: string
+          minLength: 1
+          maxLength: 100
+        country:
+          type: string
+          minLength: 1
+          maxLength: 100
+        question:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    InsightResult:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - source
+      - summary
+      - highlights
+      - recommendations
+      - sessionNote
+      - weatherNote
+      - toolsUsed
+      - steps
+      - warnings
+      properties:
+        mode:
+          type: string
+          enum:
+          - mock
+          - groq
+        source:
+          type: string
+          enum:
+          - services
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 1200
+        highlights:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: string
+            minLength: 1
+            maxLength: 400
+        recommendations:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: string
+            minLength: 1
+            maxLength: 400
+        weatherNote:
+          type: string
+          description: Server-formatted service weather with a fixed Open-Meteo code mapping, or an explicit unavailable message.
+          minLength: 1
+          maxLength: 600
+        steps:
+          type: integer
+          minimum: 1
+          maximum: 5
+        warnings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 600
+        toolsUsed:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - name
+            - arguments
+            - status
+            properties:
+              name:
+                type: string
+                enum:
+                - getPlayerStats
+                - getSessions
+                - getWeather
+              arguments:
+                oneOf:
+                - type: object
+                  required:
+                  - userId
+                  additionalProperties: false
+                  properties:
+                    userId:
+                      type: integer
+                      minimum: 1
+                - type: object
+                  required:
+                  - city
+                  additionalProperties: false
+                  properties:
+                    city:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                    state:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                    country:
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+              status:
+                type: string
+                enum:
+                - success
+                - error
+          minItems: 3
+        sessionNote:
+          type: string
+          minLength: 1
+          maxLength: 600
     Error:
       type: object
       required: [error]
       properties:
+        retryAfterSeconds: { type: integer, minimum: 1, maximum: 3600 }
         error: { type: string, example: "User '9999' was not found." }
     Health:
       type: object

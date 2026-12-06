@@ -1,8 +1,8 @@
-# BlockTogether Backend
+# Player Data Service and gameplay integration
 
-From the repository root, run `npm run start:services`. The browser calls only the API Gateway at `http://localhost:3000`; it never sends internal service keys. See the [project README](../README.md) for installation and environment configuration.
+From the repository root, run `npm run start:services`. The browser calls only the API Gateway at `http://localhost:3000`; it never sends internal service keys. See the [project README](../../README.md) for installation and environment configuration.
 
-The Player Data Service owns `player-data-service/data/players.db`, including accounts, world edits, sessions and events. Schema updates run automatically on startup. The old `server.js` on port 3001 is no longer used by the frontend; its data is not automatically migrated. Do not run the seed command against player data you want to keep, since it resets the database.
+The Player Data Service owns `data/players.db`, including accounts, world edits, sessions and events. Schema updates run automatically on startup. The old backend on port 3001 has been removed; its data is not automatically migrated. Do not run the seed command against player data you want to keep, since it resets the database.
 
 | Method | Gateway endpoint | Purpose |
 |---|---|---|

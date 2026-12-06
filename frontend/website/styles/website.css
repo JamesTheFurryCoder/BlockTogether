@@ -190,3 +190,12 @@ h1 {
     padding: 22px;
   }
 }
+
+.ai-insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 1rem; margin: 1rem 0; }
+.ai-insight-card { background: #f5f8f3; border: 1px solid #d9e3d6; border-radius: 16px; padding: 1.25rem; }
+.ai-insight-card h3 { margin-top: 0; color: #23492e; }
+.ai-insight-card ul { padding-left: 1.2rem; }
+.ai-insight-card li + li { margin-top: .6rem; }
+.ai-insight-result { line-height: 1.6; overflow-wrap: anywhere; }
+.ai-insight-sources { padding: 1rem 0; }
+.ai-insight-sources summary { cursor: pointer; font-weight: 600; }

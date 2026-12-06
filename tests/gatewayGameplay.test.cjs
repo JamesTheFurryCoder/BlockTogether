@@ -190,7 +190,7 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
   const { renderToStaticMarkup } = requireFrontend('react-dom/server');
   const { transformSync } = requireFrontend('esbuild');
   const componentPath = path.join(root, 'frontend/website/pages/stats/PlayerStatsView.jsx');
-  const compiled = transformSync(`${fs.readFileSync(componentPath, 'utf8')}\nexport { AIInsightTrace };`, { loader: 'jsx', format: 'cjs' }).code;
+  const compiled = transformSync(fs.readFileSync(componentPath, 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
   const context = { exports: {}, module: {}, require: specifier =>
     specifier === '../../../api/gateway.mjs' ? gatewayApi : requireFrontend(specifier) };
   vm.runInNewContext(compiled, context);
@@ -200,36 +200,37 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
     userId, city: 'Tacoma', state: 'Washington', country: 'US', signal: insightSignal
   };
   insightResponse = {
-    summary: ' Retrieved statistics summary ',
-    toolsUsed: ['get_player_stats', 'get_weather'],
-    steps: [
-      { type: 'reason', text: 'Looking up the player and weather.' },
-      { type: 'act', tool: 'get_player_stats', args: { userId } },
-      { type: 'observe', tool: 'get_player_stats', result: { mazeWins: 1 } },
-      { type: 'observe', tool: 'get_weather', result: { error: 'Weather unavailable.' } },
-    ],
+    mode: 'mock', source: 'services', summary: 'Retrieved statistics summary',
+    highlights: ['One maze win.'], recommendations: ['Choose a short goal.'],
+    sessionNote: 'One recent completed session.', weatherNote: 'Weather unavailable.',
+    toolsUsed: [
+      { name: 'getPlayerStats', arguments: { userId }, status: 'success' },
+      { name: 'getSessions', arguments: { userId }, status: 'success' },
+      { name: 'getWeather', arguments: { city: 'Tacoma', state: 'Washington', country: 'US' }, status: 'error' },
+    ], steps: 4, warnings: ['Weather unavailable.'],
   };
   const insight = await gatewayApi.loadPlayerInsights(insightRequest);
-  assert.deepEqual(JSON.parse(JSON.stringify(insight)), { ...insightResponse, summary: 'Retrieved statistics summary' });
-  const Trace = context.module.exports.AIInsightTrace;
-  const traceHtml = renderToStaticMarkup(React.createElement(Trace, insight));
-  for (const text of ['Tools used:', 'get_player_stats, get_weather', 'Agent steps (4)',
-    'Looking up the player and weather.', 'Tool request:', 'Arguments', 'userId', 'Tool result:',
-    'mazeWins', 'Tool error', 'Weather unavailable.']) {
-    assert.ok(traceHtml.includes(text), `Trace must display ${text}`);
+  assert.deepEqual(JSON.parse(JSON.stringify(insight)), insightResponse);
+  const Result = context.module.exports.InsightResult;
+  const resultHtml = renderToStaticMarkup(React.createElement(Result, { result: insight }));
+  for (const text of ['Gameplay highlights', 'Recent sessions', 'Next steps', 'How this answer was made',
+    'Player statistics service', 'Session history service', 'Weather service', 'Unavailable', '4 of at most 5']) {
+    assert.ok(resultHtml.includes(text), `Result must display ${text}`);
   }
-  assert.doesNotMatch(traceHtml, /\[object Object\]|undefined/);
+  assert.doesNotMatch(resultHtml, /\[object Object\]|undefined/);
   for (const response of [
     { summary: 'Mock summary', toolsUsed: ['get_player_stats'] },
-    { summary: 'Summary', toolsUsed: 'invalid', steps: null },
-    { summary: 'Summary', toolsUsed: [null, 1, ''], steps: [null, [], 'invalid'] },
+    { ...insight, toolsUsed: [] }, { ...insight, sessionNote: null },
+    { ...insight, toolsUsed: insight.toolsUsed.map(tool => tool.name === 'getSessions'
+      ? { ...tool, arguments: { userId: userId + 1 } } : tool) },
   ]) {
     insightResponse = response;
-    const normalized = await gatewayApi.loadPlayerInsights(insightRequest);
-    const emptyTrace = renderToStaticMarkup(React.createElement(Trace, normalized));
-    assert.ok(emptyTrace.includes('No agent steps were returned.'));
-    assert.ok(emptyTrace.includes(response.summary === 'Mock summary' ? 'get_player_stats' : 'None'));
+    await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), /unexpected insight/);
   }
+  insightStatus = 429;
+  insightResponse = { error: 'AI is busy.', retryAfterSeconds: 15 };
+  await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), error =>
+    error.status === 429 && error.retryAfterSeconds === 15 && /Try again in 15 seconds/.test(error.message));
   insightStatus = 503;
   insightResponse = { error: 'AI provider is unavailable.' };
   await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), error =>
@@ -238,7 +239,7 @@ test('gateway records gameplay, persists worlds, and supplies the signed-in play
     'The dashboard must still work when AI is unavailable');
   insightStatus = 200;
   insightResponse = { summary: ' ' };
-  await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), /empty insight/);
+  await assert.rejects(gatewayApi.loadPlayerInsights(insightRequest), /unexpected insight/);
   await assert.rejects(gatewayApi.loadPlayerInsights({ userId: -1 }), /valid player ID/);
   controller.abort();
   await assert.rejects(loadPlayerStats({ signal: controller.signal }), error => error.name === 'AbortError');

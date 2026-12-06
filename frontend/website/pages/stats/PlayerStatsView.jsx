@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { loadPlayerInsights } from '../../../api/gateway.mjs'
 
-// The stats page uses this named location for break suggestions.
 const INSIGHT_WEATHER_LOCATION = { city: 'Tacoma', state: 'Washington', country: 'US' }
 
 function formatPlaytime(minutes) {
@@ -19,66 +18,49 @@ function Stat({ label, value }) {
   )
 }
 
-function AIInsightTrace({ toolsUsed, steps }) {
+export function InsightResult({ result }) {
   return (
-    <div className="ai-insight-trace">
-      <p><strong>Tools used:</strong> {toolsUsed.length ? toolsUsed.join(', ') : 'None'}</p>
-      {steps.length > 0 ? (
-        <details>
-          <summary>Agent steps ({steps.length})</summary>
-          <ol className="ai-insight-steps">
-            {steps.map((step, index) => {
-              const tool = typeof step.tool === 'string' ? step.tool : 'Unknown tool'
-              return (
-                <li key={index}>
-                  {step.type === 'reason' ? (
-                    <>
-                      <strong>Assistant message</strong>
-                      <p>{typeof step.text === 'string' ? step.text : 'No message provided.'}</p>
-                    </>
-                  ) : step.type === 'act' ? (
-                    <>
-                      <strong>Tool request: <code>{tool}</code></strong>
-                      <p>Arguments</p>
-                      <pre>{JSON.stringify(step.args ?? {}, null, 2)}</pre>
-                    </>
-                  ) : step.type === 'observe' ? (
-                    <>
-                      <strong>{step.result?.error ? 'Tool error' : 'Tool result'}: <code>{tool}</code></strong>
-                      <pre>{JSON.stringify(step.result ?? null, null, 2)}</pre>
-                    </>
-                  ) : (
-                    <pre>{JSON.stringify(step, null, 2)}</pre>
-                  )}
-                </li>
-              )
-            })}
-          </ol>
-        </details>
-      ) : <p>No agent steps were returned.</p>}
+    <div className="ai-insight-result">
+      <p className="stats-message">{result.mode === 'mock' ? 'Demo insight (mock mode)' : 'AI-generated insight'} · Check suggestions against your own experience.</p>
+      <p>{result.summary}</p>
+      <div className="ai-insight-grid">
+        <section className="ai-insight-card"><h3>Gameplay highlights</h3>
+          <ul>{result.highlights.map((text, i) => <li key={i}>{text}</li>)}</ul>
+        </section>
+        <section className="ai-insight-card"><h3>Next steps</h3>
+          <ul>{result.recommendations.map((text, i) => <li key={i}>{text}</li>)}</ul>
+        </section>
+        <section className="ai-insight-card"><h3>Recent sessions</h3><p>{result.sessionNote}</p></section>
+        <section className="ai-insight-card"><h3>Weather context</h3><p>{result.weatherNote}</p></section>
+      </div>
+      {result.warnings.map((warning, i) => <p className="stats-message" role="status" key={i}>{warning}</p>)}
+      <details className="ai-insight-sources"><summary>How this answer was made</summary>
+        <ul>{result.toolsUsed.map((tool, i) => <li key={i}>
+          {tool.name === 'getPlayerStats' ? 'Player statistics service' : tool.name === 'getSessions' ? 'Session history service' : 'Weather service'} — {tool.status === 'success' ? 'Retrieved' : 'Unavailable'}
+        </li>)}</ul>
+        <p>Completed in {result.steps} of at most 5 steps.</p>
+      </details>
     </div>
   )
 }
 
 function AIInsight({ stats }) {
-  const [insight, setInsight] = useState({ loading: true, summary: '', toolsUsed: [], steps: [], error: '' })
+  const [insight, setInsight] = useState({ loading: true, result: null, error: '' })
 
   useEffect(() => {
     let active = true
     const controller = new AbortController()
-    setInsight({ loading: true, summary: '', toolsUsed: [], steps: [], error: '' })
+    setInsight({ loading: true, result: null, error: '' })
 
     loadPlayerInsights({ userId: stats.userId, ...INSIGHT_WEATHER_LOCATION, signal: controller.signal })
       .then(result => {
-        if (active) setInsight({ ...result, loading: false, error: '' })
+        if (active) setInsight({ loading: false, result, error: '' })
       })
       .catch(error => {
         if (active) {
           setInsight({
             loading: false,
-            summary: '',
-            toolsUsed: [],
-            steps: [],
+            result: null,
             error: error instanceof Error ? error.message : 'Could not load insights',
           })
         }
@@ -96,12 +78,7 @@ function AIInsight({ stats }) {
       <p>Weather location: {INSIGHT_WEATHER_LOCATION.city}, {INSIGHT_WEATHER_LOCATION.state}</p>
       {insight.loading && <p className="stats-message" role="status">Loading AI insight...</p>}
       {insight.error && <p className="stats-error" role="alert">{insight.error}</p>}
-      {insight.summary && (
-        <>
-          <p className="stats-message">{insight.summary}</p>
-          <AIInsightTrace toolsUsed={insight.toolsUsed} steps={insight.steps} />
-        </>
-      )}
+      {insight.result && <InsightResult result={insight.result} />}
     </section>
   )
 }

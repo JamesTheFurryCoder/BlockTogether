@@ -33,6 +33,8 @@ async function forward(res, service, path, options = {}) {
       signal: AbortSignal.timeout(options.timeoutMs || 10_000)
     });
     if (response.status === 204) return res.status(204).end();
+    const retryAfter = response.headers.get("retry-after");
+    if (retryAfter) res.set("Retry-After", retryAfter);
     const text = await response.text();
     // options.text: pass plain-text answers (such as generated block lists) through unchanged.
     if (options.text && response.ok) return res.status(response.status).type("text/plain").send(text);
@@ -74,7 +76,7 @@ app.get("/api/weather", (req, res) => {
 });
 
 // ---------- AI agent service ----------
-// POST /api/ai/insights {userId, city?} or {question}; tools retrieve all stats.
+// POST /api/ai/insights {userId, city?, state?, country?, question?}; tools retrieve all records.
 app.post("/api/ai/insights", (req, res) => forward(res, "ai", "/insights", { method: "POST", body: req.body, timeoutMs: 40_000 }));
 // POST /api/ai/blocks {prompt} -> plain text, one "x,y,z,id" block per line
 app.post("/api/ai/blocks", (req, res) => forward(res, "ai", "/aipromptblocksgenerator", { method: "POST", body: req.body, timeoutMs: 70_000, text: true }));
