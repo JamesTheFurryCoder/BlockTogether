@@ -306,14 +306,14 @@ See the [gameplay integration guide](backend/player-data-service/README.md) for 
 | Member | Contributions |
 |---|---|
 | Abdullah Temori | API Gateway, Player Data Service (database, seed, CRUD, login), OpenAPI and Swagger for the gateway and both data services, API tests, service catalog and README data and API sections |
-| James Parker Strand | TODO: website and minigames, weather (External API) service, React views |
-Made the whole website login page, the landing page, the minigames page. three different minigames like maze game,
+| James Parker Strand | Made the whole website login page, the landing page, the minigames page. three different minigames like maze game,
 platform runner, and a shooter arena game. all three games record user data through the api gateway calls and go into the database. For the APIs, the weather service was designed, which allows you to enter a city, or default to tacoma.
 | Cristian Acevedo-Villasana | TODO: gameplay tracking, AI Agent Service |
 
 ### AI Assistance
 
 TODO (all members): list the AI tools used (for example, Claude), what they helped with, which AI-suggested code was reviewed and how, and what each of you implemented and tested yourselves. Note for Abdullah: Claude helped plan and write the API Gateway, Player Data Service, login, OpenAPI files, tests and this README; Abdullah ran, tested and committed all of it and can explain every service he owns.
+James Parker Strand: used chatgpt codex. The way AI was used for him was that he lays down the foundations or code a system the best he can, then allows for the AI to do any bugfixing, or see any other clever solution that can be used in the future.
 
 ### Final Sprint Review
 
