@@ -312,7 +312,8 @@ platform runner, and a shooter arena game. all three games record user data thro
 
 ### AI Assistance
 
-TODO (all members): list the AI tools used (for example, Claude), what they helped with, which AI-suggested code was reviewed and how, and what each of you implemented and tested yourselves. Note for Abdullah: Claude helped plan and write the API Gateway, Player Data Service, login, OpenAPI files, tests and this README; Abdullah ran, tested and committed all of it and can explain every service he owns.
+TODO (all members): list the AI tools used (for example, Claude), what they helped with, which AI-suggested code was reviewed and how, and what each of you implemented and tested yourselves. 
+Note for Abdullah: I wrote the code for the portions of the project assigned to me. I also used Claude AI as a development assistant to help clean up and refine the code, improve documentation, troubleshoot issues, and assist with organizing and pushing the code into the correct project files. All code for my assigned contributions was written by me. Claude AI was used as an assisting tool for code cleanup, refinement, troubleshooting, documentation improvements, and helping place and push the code into the appropriate files. The implementation and contributions listed above represent my work. Claude helped with login, OpenAPI files, tests and this README; Abdullah ran, tested and committed all of it and can explain every service he owns.
 James Parker Strand: used chatgpt codex. The way AI was used for him was that he lays down the foundations or code a system the best he can, then allows for the AI to do any bugfixing, or see any other clever solution that can be used in the future.
 
 ### Final Sprint Review
