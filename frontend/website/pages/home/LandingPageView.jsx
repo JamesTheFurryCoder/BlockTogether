@@ -38,7 +38,7 @@ export default function LandingPageView({ onViewStats, onViewMinigames }) {
               <div><dt>Friends</dt><dd>8</dd></div>
               <div><dt>Rank</dt><dd>Level 7</dd></div>
             </dl>
-            <a className="text-link" href="#stats" onClick={onViewStats} data-action="view-profile">View profile <span aria-hidden="true">→</span></a>
+            <Link className="text-link" to="/stats" data-action="view-stats">View Profile</Link>
           </article>
       
           <section className="card recent-games" id="minigames" aria-labelledby="recent-games-title">
@@ -47,7 +47,7 @@ export default function LandingPageView({ onViewStats, onViewMinigames }) {
                 <p className="eyebrow">PICK UP WHERE YOU LEFT OFF</p>
                 <h2 id="recent-games-title">Recent minigames</h2>
               </div>
-              <a className="text-link" href="#minigames" onClick={onViewMinigames} data-action="view-all-games">All games <span aria-hidden="true">→</span></a>
+              <Link className="text-link" to="/minigames" data-action="play-minigames">All games</Link>
             </div>
             <div className="game-list" data-game-list=""></div>
           </section>
