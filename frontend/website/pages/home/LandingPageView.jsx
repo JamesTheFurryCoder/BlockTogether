@@ -1,5 +1,6 @@
 import React from 'react'
 import './LandingPage.css'
+import { Link } from 'react-router'
 
 export default function LandingPageView({ onViewStats, onViewMinigames }) {
   const username = sessionStorage.getItem('blocktogether:username')
@@ -11,8 +12,8 @@ export default function LandingPageView({ onViewStats, onViewMinigames }) {
             <nav aria-label="Main navigation">
               <ul className="nav-list">
                 <li><a className="nav-link active" href="#home">Home</a></li>
-                <li><a className="nav-link" href="#minigames" onClick={onViewMinigames}>Minigames</a></li>
-                <li><a className="nav-link" href="#profile">Profile</a></li>
+                <li><Link className="nav-link" to="/minigames" data-action="play-minigames">Minigames</Link></li>
+                <li><Link className="nav-link" to="/login" data-action="logout">Logout</Link></li>
               </ul>
             </nav>
           </div>
@@ -59,9 +60,9 @@ export default function LandingPageView({ onViewStats, onViewMinigames }) {
               <p>Your worlds and friends are waiting.</p>
             </div>
             <div className="footer-actions">
-              <a className="button button-primary" href="/game/player-home/playerhome.html" data-action="enter-home">Enter my home</a>
-              <a className="button button-secondary" href="#minigames" onClick={onViewMinigames} data-action="play-minigames">Play minigames</a>
-              <a className="button button-primary" href="#stats" onClick={onViewStats} data-action="view-stats">View stats</a>
+              <Link className="button button-primary" to="/game/player-home/playerhome.html" reloadDocument data-action="enter-home">Enter my home</Link>
+              <Link className="button button-secondary" to="/minigames" data-action="play-minigames">Play minigames</Link>
+              <Link className="button button-primary" to="/stats" data-action="view-stats">View stats</Link>
             </div>
           </div>
         </footer>

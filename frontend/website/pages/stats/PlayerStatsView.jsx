@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { loadPlayerInsights } from '../../../api/gateway.mjs'
 
 const INSIGHT_WEATHER_LOCATION = { city: 'Tacoma', state: 'Washington', country: 'US' }
@@ -83,7 +84,7 @@ function AIInsight({ stats }) {
   )
 }
 
-export default function PlayerStatsView({ stats, error, loading, onRefresh, onHomePage }) {
+export default function PlayerStatsView({ stats, error, loading, onRefresh }) {
   return (
     <>
       <header className="site-header">
@@ -141,7 +142,7 @@ export default function PlayerStatsView({ stats, error, loading, onRefresh, onHo
             </>
           )}
         </section>
-        <button onClick={onHomePage}>Back to Home</button>
+        <Link to="/">Back to Home</Link>
       </main>
     </>
   )

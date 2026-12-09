@@ -14,7 +14,7 @@ function LandingPage({ showPlayerStats, showMinigamesPage }) {
   )
 }
 
-function PlayerStats({ onHomePage }) {
+function PlayerStats() {
   const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -49,7 +49,6 @@ function PlayerStats({ onHomePage }) {
 
   return (
     <PlayerStatsView
-      onHomePage={onHomePage}
       stats={stats}
       error={error}
       loading={loading}
@@ -86,8 +85,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage showPlayerStats={showPlayerStats} showMinigamesPage={showMinigamesPage} />} />
-      <Route path="/stats" element={<PlayerStats onHomePage={showLandingPage} />} />
-      <Route path="/minigames" element={<MinigamesPage onHomePage={showLandingPage} />} />
+      <Route path="/stats" element={<PlayerStats />} />
+      <Route path="/minigames" element={<MinigamesPage />} />
       <Route path="/login" element={<Login showLandingPage={showLandingPage} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

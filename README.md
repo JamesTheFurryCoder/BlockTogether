@@ -319,6 +319,14 @@ James Parker Strand: used chatgpt codex. The way AI was used for him was that he
 
 TODO (Sprint 3, same headings as the status reports): Team Status, Sprint Goal, Service Status, Summary of Progress, Backlog Status, Who Did What, Risks and Challenges, Next Steps, plus a short retrospective (what went well, what did not, what we would change).
 
+
 ### Challenges and future work
 
 TODO: add the final team retrospective. Remaining integration work includes a live Groq tool-calling smoke test, review/merge of the combined AI branch, and the final demo. Existing dependency audit findings in the root development tooling need a separate reviewed update.
+
+Future work: add multiplayer for minigames, and multiplayer invites for users in home worlds. Give players their own working avatars
+
+Challenges: The AI tool for generating block structures in home building game can be a bit finicky, may not always work with every click or make the structures awkward. Throughout the quarter, a simple system would be made or prototyped, but when we learned new requirements or knowledge, we had to do a lot of work changing the architecture of the project systems. Like multiplayer mentioned, it is a lot of work than what can be handled for this quarter (never implemented), and instead our focused shifted on making our platform have it’s own solid working foundations of platform systems first.
+
+Lessons learned: If there is always a desire to have a new feature or system, don’t be afraid to learn about implementing those said systems as early as possible
+
