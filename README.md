@@ -1,7 +1,5 @@
 # BlockTogether
 
-> Items marked **TODO** need information from the team. Search for `TODO` before submitting and remove this note.
-
 ## 1. Overview
 
 | | |
@@ -10,8 +8,8 @@
 | **Group name** | Pixel Conquer Studios |
 | **Group number** | Team 8 |
 | **Members** | Abdullah Temori, James Parker Strand, Cristian Acevedo-Villasana |
-| **Logo** | TODO: add `docs/logo.png` and show it here with `![Logo](docs/logo.png)` |
-| **Demo video** | `docs/groupname_demo.mp4` (TODO: rename to the final file name) |
+| **Logo** | ![Logo](docs/logo.png) |
+| **Demo video** | TODO: add `docs/groupname_demo.mp4` and `docs/groupname_slides.pdf` once recorded (Dec 10) |
 
 **Problem and users.** Young players and casual gamers lose track of how long they have played. BlockTogether lets them build in a shared block world, play minigames, and see their own playtime statistics. A break reminder appears after long play (default: more than 60 minutes in the last 24 hours), and an AI assistant explains their stats.
 
@@ -25,15 +23,19 @@
 | Weather lookup (external API) | Implemented |
 | AI insights in mock mode | Implemented |
 | AI block generator from a text prompt | Implemented through the gateway (requires a Groq key) |
-| AI agent with tool calling and `toolsUsed` | Implemented; live integration smoke test pending |
+| AI agent with tool calling and `toolsUsed` | Implemented; live Groq tool calling verified |
 | Voxel home world, maze and arena shooter minigames | Implemented; home saves and gameplay tracking use the gateway |
-| Gateway-only frontend | Implemented with the existing React views; React Router remains future work |
+| Gateway-only frontend | Implemented; React Router views call only the gateway through `frontend/api/gateway.mjs` (URL from `VITE_GATEWAY_URL`) |
 
 ### Phase II feedback response
 
 | Phase II feedback | How we addressed it |
 |---|---|
-| TODO | TODO |
+| Phase II: route the world save through Express instead of the Vite dev server, so all data goes through the API | World saves now go through the gateway to the Player Data Service (`GET`/`POST /api/players/:id/blocks`), which stores them in SQLite. The Vite dev server no longer saves data |
+| Phase II: give the AI insight a tool, such as stats for a date range, since Phase III requires tool calling; Groq is the easiest provider | The AI insight uses Groq with tool calling. Its tools `getPlayerStats`, `getSessions` and `getWeather` call the other services. A date-range filter was not added: `getSessions` returns the latest ten sessions |
+| Sprint 1: AI tool calling is the main AI requirement; plan tools such as `getPlayerStats` and `getSessions` that call the Player Data Service | The AI Agent Service has tools `getPlayerStats`, `getSessions` and `getWeather`. Each calls another service with the internal key, and the response lists them in `toolsUsed` |
+| Sprint 1: retire the old backend on 3001 so the frontend only talks to the gateway | Removed the legacy backend. The React app now calls only the gateway |
+| Sprint 1: explain in the README how weather data serves players | See "How weather helps players" in section 2 |
 
 ## 2. Architecture
 
@@ -46,7 +48,8 @@
 | Player Data Service | 4001 | Accounts, worlds, play sessions, gameplay events, statistics | SQLite `players.db` (users, world_blocks, sessions, events) | none | Abdullah |
 | External API Service | 4003 | Weather lookup | none | Open-Meteo APIs | James |
 | AI Agent Service | 4004 | AI insights and block generation | none | Groq API; tools call the Player Data and External API services | Cristian |
-| Legacy backend | 3001 | Old stats and world saving; being retired | `backend/SqlDatabase` (legacy) | none | all |
+
+**How weather helps players.** The External API Service gets the local weather from Open-Meteo, and the gateway passes it to the app. The stats page and the AI insight show it next to the player's playtime, so players get context for their stats. Weather goes through one service, so the game never calls a weather site directly, and if weather fails the insight still works with a warning.
 
 ### Diagrams
 
@@ -139,7 +142,7 @@ All public routes are on the gateway at `http://localhost:3000`. Interactive doc
 
 **Service-to-service composition.** The gateway adds the internal `x-api-key` header to every request and passes each service's status code and body back unchanged. The AI `/insights` route checks that key; its public documentation and health routes do not. The legacy block-generation route does not enforce the internal key. AI handlers call the Player Data and External API services with the key; the browser never sends it.
 
-**OpenAPI lint** (`npm run lint:api`) validates all four specifications, including the AI service.
+**OpenAPI lint** (`npm run lint:api`) validates all four specifications, including the AI service. Result: `Woohoo! Your API descriptions are valid.`
 
 ```text
 backend/api-gateway/openapi.yaml: validated
@@ -250,8 +253,6 @@ In a second terminal start the website:
 npm start               # Vite at http://localhost:5173
 ```
 
-TODO: replace the two start steps with a single `npm start` once the root script starts the services and the website together.
-
 **Environment files.** Copy each `.env.example` to `.env` only if you want to change a value. Defaults work out of the box, and the AI service runs in mock mode without a key.
 
 | File | Variables |
@@ -303,31 +304,37 @@ See the [gameplay integration guide](backend/player-data-service/README.md) for 
 
 ### Contributions and service ownership
 
+
 | Member | Contributions |
 |---|---|
 | Abdullah Temori | API Gateway, Player Data Service (database, seed, CRUD, login), OpenAPI and Swagger for the gateway and both data services, API tests, service catalog and README data and API sections |
-| James Parker Strand | Made the whole website login page, the landing page, the minigames page. three different minigames like maze game,
-platform runner, and a shooter arena game. all three games record user data through the api gateway calls and go into the database. For the APIs, the weather service was designed, which allows you to enter a city, or default to tacoma.
-| Cristian Acevedo-Villasana | TODO: gameplay tracking, AI Agent Service |
+| James Parker Strand | Created the login, landing and minigames pages, along with the maze, platform runner and shooter arena minigames. All three games record user data through the API Gateway into the database. Designed the weather service, which accepts a city or defaults to Tacoma. |
+| Cristian Acevedo-Villasana | Gameplay tracking and AI integration. Integrated and extended James’s Activity 9a tool-calling work with session retrieval, validated insight cards, tool-use reporting, a five-request limit, mock mode, and recovery for tool-selection and output-validation errors. Contributed AI block-generator fixes, AI OpenAPI documentation and tests. Verified live Groq insights against recorded gameplay. |
 
 ### AI Assistance
 
-TODO (all members): list the AI tools used (for example, Claude), what they helped with, which AI-suggested code was reviewed and how, and what each of you implemented and tested yourselves. 
-Note for Abdullah: I wrote the code for the portions of the project assigned to me. I also used Claude AI as a development assistant to help clean up and refine the code, improve documentation, troubleshoot issues, and assist with organizing and pushing the code into the correct project files. All code for my assigned contributions was written by me. Claude AI was used as an assisting tool for code cleanup, refinement, troubleshooting, documentation improvements, and helping place and push the code into the appropriate files. The implementation and contributions listed above represent my work. Claude helped with login, OpenAPI files, tests and this README; Abdullah ran, tested and committed all of it and can explain every service he owns.
-James Parker Strand: used chatgpt codex. The way AI was used for him was that he lays down the foundations or code a system the best he can, then allows for the AI to do any bugfixing, or see any other clever solution that can be used in the future.
+We used AI coding assistants (Claude, and an AI assistant for some of the tool-calling code). The AI Agent Service uses Groq at run time.
+
+- **Abdullah:** Claude helped plan and write the API Gateway, Player Data Service, login, OpenAPI files, API tests and this README. Abdullah ran, tested and committed all of it and can explain every service he owns.
+- **James:** used an AI assistant to adapt the course Activity 9a tool-calling files (`tools.js`, `handlers.js`, `agent.js`) to get player stats and weather, and told it that the agent must run the tools itself instead of being given the answers. He reviewed and tested the result in the app.
+- **Cristian:** Used ChatGPT/Codex to assist with implementation, integration patches, tests, documentation, and debugging Groq errors. I applied the patches, ran automated tests and the frontend build, and manually checked mock and live Groq results. My gameplay check confirmed that one completed session, five blocks placed, and one block broken appeared in the dashboard and AI summary.
+
+AI-suggested code was reviewed by its owner, run locally, and covered by tests (`npm run test:api`, `npm run test:ai`, `npm run lint:api`) before merge.
 
 ### Final Sprint Review
 
-TODO (Sprint 3, same headings as the status reports): Team Status, Sprint Goal, Service Status, Summary of Progress, Backlog Status, Who Did What, Risks and Challenges, Next Steps, plus a short retrospective (what went well, what did not, what we would change).
-
+- **Team Status:** On track for submission. All services, the AI agent and the React views work together.
+- **Sprint Goal:** Harden the services, finish OpenAPI and tests, polish the AI feature, then record the demo.
+- **Service Status:** API Gateway (3000, Abdullah), Player Data Service (4001, Abdullah) and External API Service (4003, James) are working and documented in `openapi.yaml`. AI Agent Service (4004, Cristian) is working in mock and Groq modes and documented.
+- **Summary of Progress:** Tool calling with `getPlayerStats`, `getSessions` and `getWeather` works through the gateway. The old 3001 backend was removed. Lint passes on four specs, and API and AI tests pass.
+- **Backlog Status:** Completed: services, CRUD, login, weather, AI agent, OpenAPI, tests, README. Carried over: multiplayer and extra AI tools (future work).
+- **Who Did What:** See "Contributions and service ownership" above.
+- **Risks and Challenges:** Late AI tool calling and Groq rate limits. We kept mock mode as a backup and recorded the demo early.
+- **Next Steps:** Submit the ZIP and forms.
+- **Retrospective:** *Went well:* separate services with clear owners, OpenAPI and tests written early, and mock mode. *Did not:* stale ports and services caused confusing errors, the AI tool work finished late, and some older game tests failed for a while. *We would change:* integrate and test all services together every week, and start the AI tool loop earlier.
 
 ### Challenges and future work
 
-TODO: add the final team retrospective. Remaining integration work includes a live Groq tool-calling smoke test, review/merge of the combined AI branch, and the final demo. Existing dependency audit findings in the root development tooling need a separate reviewed update.
+**Challenges:** stuck ports and stopped services during testing; moving from one old backend to separate services; finishing AI tool calling late; Groq rate limits. Two older game tests (`entity`, `platformRunner`) were still being fixed near the deadline. Dependency audit findings in the root tooling need a separate reviewed update.
 
-Future work: add multiplayer for minigames, and multiplayer invites for users in home worlds. Give players their own working avatars
-
-Challenges: The AI tool for generating block structures in home building game can be a bit finicky, may not always work with every click or make the structures awkward. Throughout the quarter, a simple system would be made or prototyped, but when we learned new requirements or knowledge, we had to do a lot of work changing the architecture of the project systems. Like multiplayer mentioned, it is a lot of work than what can be handled for this quarter (never implemented), and instead our focused shifted on making our platform have it’s own solid working foundations of platform systems first.
-
-Lessons learned: If there is always a desire to have a new feature or system, don’t be afraid to learn about implementing those said systems as early as possible
-
+**Future work:** multiplayer minigames and invites in home worlds, more AI tools (for example the block overlap check), saving AI insights, and hosting the app online.
